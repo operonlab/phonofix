@@ -425,6 +425,15 @@ fn batch_preflight_and_partial_failure() {
         assert!(second.is_symlink());
         fs::remove_file(&second).unwrap();
     }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let other = root.join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("A"), "Sonic").unwrap();
+        let clash = other.join("A");
+        assert!(!run(&[clash.to_str().unwrap()]).status.success());
+        assert!(!first.exists());
+    }
     fs::write(&second, "old").unwrap();
     assert!(run(&["--force", b.to_str().unwrap()]).status.success());
     assert_eq!(fs::read_to_string(&second).unwrap(), "Sonnet");

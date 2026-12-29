@@ -1049,6 +1049,46 @@ impl<'a> Scan<'a> {
         }
     }
 }
+/// Entries of a sorted list that share a beginning.
+#[cfg(feature = "ja")]
+struct Branch {
+    /// Index of the first later entry that does not share it.
+    end: usize,
+    /// Length of the longest entry that does.
+    longest: usize,
+}
+/// One branch per element of every entry, in order. Takes each entry's length and how many
+/// leading elements it shares with the entry before it.
+#[cfg(feature = "ja")]
+fn branches(entries: impl Iterator<Item = (usize, usize)>) -> Vec<Branch> {
+    let entries: Vec<_> = entries.collect();
+    let mut out: Vec<Branch> = Vec::new();
+    // Where the branch currently open at each depth is stored.
+    let mut open: Vec<Vec<usize>> = Vec::new();
+    let close = |open: &mut Vec<Vec<usize>>, out: &mut Vec<Branch>, keep: usize, end: usize| {
+        for ids in open.drain(keep.min(open.len())..) {
+            let longest = ids.iter().map(|&i| out[i].longest).max().unwrap_or(0);
+            for i in ids {
+                out[i] = Branch { end, longest };
+            }
+        }
+    };
+    for (index, &(shared, len)) in entries.iter().enumerate() {
+        close(&mut open, &mut out, shared, index);
+        for depth in 0..len {
+            if depth >= open.len() {
+                open.push(Vec::new());
+            }
+            open[depth].push(out.len());
+            out.push(Branch {
+                end: 0,
+                longest: len,
+            });
+        }
+    }
+    close(&mut open, &mut out, 0, entries.len());
+    out
+}
 fn distance(a: &str, b: &str) -> usize {
     let b: Vec<_> = b.chars().collect();
     let mut row: Vec<_> = (0..=b.len()).collect();

@@ -745,7 +745,9 @@ mod tests {
                     sound: crate::Sound::En(target),
                 });
             }
-            let mut scan = Scan::new_raw(&engine, raw, raw);
+            let ctx = crate::boundaries(raw);
+            let context = crate::Context::new(&engine, raw, &ctx);
+            let mut scan = Scan::new_raw(&engine, raw, &context, 0);
             fuzzy(&mut scan, &engine.items, &words(raw)).unwrap();
             let got: Vec<_> = scan
                 .changes

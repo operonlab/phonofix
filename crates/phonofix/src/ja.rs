@@ -1802,6 +1802,8 @@ mod imp {
         morae: Vec<Mora>,
         ids: Vec<u32>,
         readings: Vec<Reading>,
+        /// Per id: the readings that begin with everything up to and including it.
+        branches: Vec<crate::Branch>,
         max_morae: usize,
     }
 
@@ -1826,6 +1828,8 @@ mod imp {
         costs: HashMap<(Mora, bool), Vec<f64>>,
         subs: Vec<f64>,
         low: Vec<f64>,
+        /// Running totals of the cheapest costs of the current reading.
+        sums: Vec<f64>,
         del: Vec<f64>,
         core: Vec<usize>,
         rows: Vec<f64>,
@@ -1881,10 +1885,12 @@ mod imp {
                 previous = target;
                 max_morae = max_morae.max(target.len());
             }
+            let branches = crate::branches(readings.iter().map(|r| (r.shared, r.len)));
             Self {
                 morae,
                 ids,
                 readings,
+                branches,
                 max_morae,
             }
         }
@@ -1927,19 +1933,34 @@ mod imp {
                 }
             }
 
+            let limit = |len: usize| eff_tolerance(len, scale) * n.max(len) as f64 + 2e-9;
+            pass.sums.clear();
+            pass.sums.push(0.0);
             let mut done = 0;
-            for r in &self.readings {
+            let mut next = 0;
+            'readings: while let Some(r) = self.readings.get(next) {
+                next += 1;
                 // Skipped readings can shorten the prefix shared with the last computed row.
                 done = done.min(r.shared);
+                pass.sums.truncate(r.shared + 1);
                 let ids = &self.ids[r.offset..r.offset + r.len];
-                let tol = eff_tolerance(r.len, scale);
-                let limit = tol * n.max(r.len) as f64 + 2e-9;
+                let branches = &self.branches[r.offset..r.offset + r.len];
                 // Each target mora must pay at least its cheapest gap or substitution.
-                let bound: f64 = ids.iter().map(|&id| pass.low[id as usize]).sum();
-                if bound > limit || !allowed[r.term] {
+                let mut bound = pass.sums[pass.sums.len() - 1];
+                for depth in pass.sums.len() - 1..r.len {
+                    bound += pass.low[ids[depth] as usize];
+                    pass.sums.push(bound);
+                    if bound > limit(branches[depth].longest) {
+                        next = branches[depth].end;
+                        continue 'readings;
+                    }
+                }
+                let tol = eff_tolerance(r.len, scale);
+                let limit_here = limit(r.len);
+                if bound > limit_here || !allowed[r.term] {
                     continue;
                 }
-                for &id in &ids[done..] {
+                for (&id, branch) in ids.iter().zip(branches).skip(done) {
                     let id = id as usize;
                     let gap = gap_cost(self.morae[id]);
                     let subs = &pass.subs[id * n..][..n];
@@ -1960,7 +1981,11 @@ mod imp {
                         least = least.min(left);
                     }
                     done += 1;
-                    if least > limit {
+                    if least > limit(branch.longest) {
+                        next = branch.end;
+                        continue 'readings;
+                    }
+                    if least > limit_here {
                         break;
                     }
                 }

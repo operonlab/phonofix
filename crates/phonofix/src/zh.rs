@@ -329,7 +329,7 @@ impl Sound {
                     let mut fresh = mask & !seen;
                     while fresh != 0 {
                         total += if seen == 0 { 0.25 } else { 0.05 };
-                        seen |= fresh & fresh.wrapping_neg();
+                        seen |= 1 << fresh.trailing_zeros();
                         fresh &= fresh - 1;
                     }
                 }
@@ -516,10 +516,10 @@ mod tests {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             (seed >> 8) as usize
         };
+        let known = cases.map(|(_, y, _)| y.to_string()).to_vec();
+        let known = Sound::from_parts("", known, vec![5; cases.len()]);
         let mut pairs = Pairs::default();
-        for &(_, y, _) in &cases {
-            pairs.index(&Sound::from_parts("", vec![y.into()], vec![5]));
-        }
+        pairs.index(&known);
         let mut ids = Vec::new();
         for _ in 0..2000 {
             let n = 1 + next() % 9;
@@ -542,7 +542,11 @@ mod tests {
             }
             let sample = Sound::from_parts("", x, vec![5; n]);
             let target = Sound::from_parts("", y, vec![5; n]);
-            let indices = pairs.index(&target);
+            let indices: Vec<_> = target
+                .syllables
+                .iter()
+                .map(|s| pairs.ids[s.as_str()])
+                .collect();
             pairs.prepare(&sample, &mut ids);
             let got = sample.error(&target, n, target.budget(), |i| {
                 pairs.get(

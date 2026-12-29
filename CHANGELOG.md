@@ -6,14 +6,6 @@ This project follows Semantic Versioning (SemVer).
 
 ## [Unreleased]
 
-### CLI
-
-- `correct --stream` returns each line immediately, with keywords scoped to that line. Add `--json` for one object per line.
-- `correct --out-dir DIR FILE…` saves corrected copies together. Use `--force` to replace previous outputs.
-- `correct --jobs N` limits parallel work on long transcripts and batches. The default is the number of available cores, up to eight.
-- Large dictionaries of terms that sound almost alike are much faster on long text. With 1,000 such terms on about 100,000 characters: Japanese 38 s to 8 s in the worst case and 9.4 s to 0.9 s on ordinary sentences, English phrases with a common first word 13.8 s to 2 s. Corrections are unchanged.
-- Fixed: when two Japanese terms sounded equally close (佐藤一郎, 佐藤市郎), the same input could give a different one on each run. The term listed first in the dictionary now wins.
-
 ### Changed
 
 - The repository moved to `operonlab/phonofix`.
@@ -31,6 +23,22 @@ This project follows Semantic Versioning (SemVer).
 ### Removed
 
 - `run_suite`, `run_scenario`, `check_ci_thresholds` and the suite constants of `phonofix.bench.runner`. They timed fakes against absolute ops/sec; nothing outside their own tests used them.
+
+## [cli-0.2.0] - 2026-12-30
+
+### Added
+
+- `correct --stream` corrects standard input line by line and returns each line at once, for live captions. Keywords only see that line. With `--json`, one object per line.
+- `correct --out-dir DIR FILE…` corrects several files in one go and never touches the originals. `--force` replaces earlier outputs.
+- `correct --jobs N` limits how many threads are used. The default is the number of available cores, up to eight. The result is the same for any number.
+
+### Changed
+
+- Much faster with large dictionaries. With 1,000 terms on a text of about 100,000 characters, on an Apple silicon Mac: Japanese terms that sound almost alike 10 s to under 1 s (worst case 38 s to under 1 s), English phrases with the same first word 14 s to about 1 s, unrelated Japanese terms 2.3 s to about 0.5 s. Long texts are also split at line breaks and corrected in parallel, which is faster again. Except for the fix below, corrections are unchanged.
+
+### Fixed
+
+- When two Japanese terms sounded equally close (佐藤一郎, 佐藤市郎), the same input could give a different one on each run. The term listed first in the dictionary now wins.
 
 ## [cli-0.1.0] - 2026-12-29
 
