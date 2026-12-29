@@ -43,6 +43,7 @@ def zh():
         "he said call. Dex is good",
         "I like cloud. Cold weather",
         "end of M. C P starts",
+        "call .Dex",
         # 只有部分音素像
         "stage 環境",
         "storage 滿了",
@@ -158,6 +159,9 @@ def test_default_variant_cap_does_not_cut_user_aliases(engine):
         ("K8s", "ks test"),
         ("C++", "我用 C# 寫"),
         ("C#", "Option C"),
+        ("codex-1", "codex-2 分支"),
+        ("version 2", "version 3 is out"),
+        ("Opus 4", "use Opus here"),
     ],
 )
 def test_digits_and_symbols_are_part_of_the_name(term, text):
@@ -184,3 +188,13 @@ def test_chinese_terms_with_digits(term, heard):
 def test_english_accent_mishearings(term, heard):
     """中文、印度口音的合成語音經 Whisper large-v3-turbo 轉出來的實際結果"""
     assert EnglishEngine().create_corrector([term]).correct(f"我用 {heard} 做") == f"我用 {term} 做"
+
+
+@pytest.mark.parametrize("term, heard", [("Vercel", "Wercel"), ("Whisper", "Visper"), ("Thanos", "Sanos")])
+def test_english_accent_on_the_first_sound(term, heard):
+    assert EnglishEngine().create_corrector([term]).correct(f"use {heard} now") == f"use {term} now"
+
+
+@pytest.mark.parametrize("term, text", [("101大樓", "去101大頭"), ("24小時", "開24小池"), ("1號2樓", "在1號2口")])
+def test_digits_do_not_loosen_the_chinese_budget(term, text):
+    assert ChineseEngine().create_corrector([term]).correct(text) == text

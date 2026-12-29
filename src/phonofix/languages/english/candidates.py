@@ -195,8 +195,9 @@ def generate_fuzzy_candidate_drafts(
                 ):
                     continue
 
-                # 原文的數字不能被吃掉或換掉（codex-1 不是 Codex，GPT-3 不是 GPT-4）
-                if digits and digits != item["digits"]:
+                # 數字是名字的一部分，兩邊要一致：GPT-3 不是 GPT-4，Opus 也不是 Opus 4。
+                # 唸成單字的數字（GPT four）要靠使用者列別名
+                if digits != item["digits"]:
                     continue
 
                 if window_spelled:

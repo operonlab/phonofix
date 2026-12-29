@@ -32,7 +32,7 @@ class EnglishTokenizer(Tokenizer):
     def can_join(cls, text: str, left: Tuple[int, int], right: Tuple[int, int]) -> bool:
         """相鄰兩個 token 能不能算同一個詞的兩段"""
         gap = text[left[1] : right[0]]
-        if not cls.WINDOW_GAP_PATTERN.fullmatch(gap):
+        if not cls.WINDOW_GAP_PATTERN.fullmatch(gap) or ("." in gap and gap != "."):
             return False
         left_token = text[left[0] : left[1]]
         if gap and left_token[-1] in ".!":

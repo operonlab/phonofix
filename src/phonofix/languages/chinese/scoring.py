@@ -151,7 +151,8 @@ def calculate_syllable_error(
     if n == 0 or not (len(segment_syllables) == len(segment_tones) == len(target_tones) == n):
         return None
 
-    budget = get_syllable_budget(n)
+    # 詞裡的數字必定原樣相符，不能替漢字多掙預算
+    budget = get_syllable_budget(sum(1 for syllable in target_syllables if syllable.isalpha()))
     total = 0.0
     accents: set[str] = set()
     for seg, seg_tone, tgt, tgt_tone in zip(
