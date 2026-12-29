@@ -66,6 +66,15 @@ class EnglishPhoneticConfig:
         'ŋ': ['n'],           # sing -> sin
     }
 
+    # 口音常見、但不在同一音素群組的互換
+    ACCENT_PHONEME_PAIRS = [
+        ("p", "t"), ("t", "k"), ("p", "k"),  # 字尾塞音聽不清楚：Sonnet → Sonic
+        ("f", "p"),                          # PyTorch → Fytorch
+        ("θ", "s"), ("ð", "l"), ("v", "w"), ("v", "b"),
+        ("l", "o"), ("l", "ʊ"),              # 字尾 l 母音化：Vercel → Verso
+        ("ɾ", "t"), ("ɾ", "d"),              # 閃音只是 t/d 的另一種寫法
+    ]
+
     # 默認容錯率 (IPA Levenshtein 距離 / 最大長度)
     DEFAULT_TOLERANCE = 0.40
 

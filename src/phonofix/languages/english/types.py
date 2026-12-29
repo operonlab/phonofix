@@ -27,6 +27,9 @@ class EnglishIndexItem(TypedDict, total=False):
     canonical: str
     phonetic: str
     token_count: int
+    spelling: str
+    is_spelled: bool
+    digits: list[str]
     keywords: list[str]
     exclude_when: list[str]
     weight: float

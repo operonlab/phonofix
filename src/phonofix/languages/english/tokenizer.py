@@ -22,6 +22,41 @@ class EnglishTokenizer(Tokenizer):
 
     TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:[+#.!]+[A-Za-z0-9]+)*[+#.!]*")
 
+    # 同一個詞被聽成幾段時，段與段之間只會有這些；隔著中文、標點或別的符號就不是同一個詞
+    # （緊貼的逗號例外：Whisper 會把 Claude Code 寫成 Cloud,Code）
+    WINDOW_GAP_PATTERN = re.compile(r"[ \t._'/-]{0,2}|,")
+
+    _DOTTED_LETTER_PATTERN = re.compile(r"[A-Za-z]\.")
+
+    @classmethod
+    def can_join(cls, text: str, left: Tuple[int, int], right: Tuple[int, int]) -> bool:
+        """相鄰兩個 token 能不能算同一個詞的兩段"""
+        gap = text[left[1] : right[0]]
+        if not cls.WINDOW_GAP_PATTERN.fullmatch(gap) or ("." in gap and gap != "."):
+            return False
+        left_token = text[left[0] : left[1]]
+        if gap and left_token[-1] in ".!":
+            # 句尾標點會併進 token，後面接空白就是下一句；只有 M. C. P. 這種寫法例外
+            return bool(
+                cls._DOTTED_LETTER_PATTERN.fullmatch(left_token)
+                and cls._DOTTED_LETTER_PATTERN.fullmatch(text[right[0] : right[1]])
+            )
+        return True
+
+    SPELLED_WORD_PATTERN = re.compile(
+        r"(?:[A-Za-z]|[A-Z]{2,5}|[B-DF-HJ-NP-TV-XZb-df-hj-np-tv-xz]{2,5})[+#.!]*"
+    )
+
+    @staticmethod
+    def is_spelled_word(word: str) -> bool:
+        """
+        這個字是不是逐字母唸的（API、zsh、單一字母），而不是當成單字唸
+
+        短的全大寫字與沒有母音的短字都算；它們的 IPA 是字母名稱串起來的，
+        拿去跟一般單字比音近沒有意義。
+        """
+        return EnglishTokenizer.SPELLED_WORD_PATTERN.fullmatch(word) is not None
+
     def tokenize(self, text: str) -> List[str]:
         r"""
         將英文文本分割為單字列表

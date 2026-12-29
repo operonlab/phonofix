@@ -37,16 +37,30 @@ def test_exact_mode_leaves_token_boundaries_alone():
 
 
 def test_exact_mode_stops_english_fuzzy_over_fire():
-    """字典只有 RAM，「CLI、MCP」被 fuzzy 吃成「CLramCP」。"""
+    """字典只有 RAM，「CLI、MCP」曾被 fuzzy 吃成「CLramCP」。"""
     c = _en_corrector()
     text = "由下往上是 Service、SDK、CLI、MCP、Skill。"
-    assert "CLramCP" in c.correct(text), "前提變了：預設模式已不再 over-fire"
-    assert c.correct(text, mode="exact") == text
+    for mode in (None, "exact"):
+        assert c.correct(text, mode=mode) == text
+
+
+def test_exact_mode_skips_english_fuzzy():
+    from phonofix import EnglishEngine
+
+    c = EnglishEngine(enable_surface_variants=False).create_corrector(["Python"])
+    assert c.correct("我用 Pyton 寫") == "我用 Python 寫"
+    assert c.correct("我用 Pyton 寫", mode="exact") == "我用 Pyton 寫"
 
 
 def test_exact_mode_stops_chinese_fuzzy_over_fire():
-    """字典只有「長到」，但「帳單」「沾到」音近，預設模式會一起改掉。"""
+    """字典只有「長到」，但「帳單」「沾到」音近，預設模式曾經一起改掉。"""
     c = _zh_corrector()
     for text in ("那就是你每輪的固定帳單", "三個都沾到，才值得做成永久 tool"):
-        assert c.correct(text) != text, "前提變了：預設模式已不再 over-fire"
-        assert c.correct(text, mode="exact") == text
+        for mode in (None, "exact"):
+            assert c.correct(text, mode=mode) == text
+
+
+def test_exact_mode_skips_chinese_fuzzy():
+    c = _zh_corrector()
+    assert c.correct("價格掌到三十") == "價格漲到三十"
+    assert c.correct("價格掌到三十", mode="exact") == "價格掌到三十"

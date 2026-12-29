@@ -32,6 +32,7 @@ class NormalizedTermConfig(TypedDict, total=False):
     exclude_when: list[str]
     weight: float
     max_variants: int
+    max_variants_explicit: bool
 
     # 允許保留輸入中的其他欄位（例如歷史的 auto_fuzzy），避免在 Phase 3 破壞既有用法
 
@@ -58,6 +59,7 @@ def normalize_term_dict(
                 "exclude_when": [],
                 "weight": default_weight,
                 "max_variants": default_max_variants,
+                "max_variants_explicit": False,
             }
             for term in term_dict
         }
@@ -85,6 +87,7 @@ def normalize_term_dict(
             "exclude_when": exclude_when,
             "weight": weight,
             "max_variants": max_variants,
+            "max_variants_explicit": bool(config.get("max_variants")),
         }
 
     return normalized

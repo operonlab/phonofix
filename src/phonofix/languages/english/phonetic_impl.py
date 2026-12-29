@@ -3,7 +3,7 @@
 
 本模組只負責：
 - IPA 表示法的正規化（供距離計算）
-- IPA 字串相似度計算（Levenshtein + 群組/骨架）
+- IPA 字串相似度計算（加權編輯距離）
 
 G2P（文字 -> IPA）、espeak-ng/phonemizer 初始化與快取由 backend 單一真實來源負責：
 - phonofix.backend.english_backend.EnglishPhoneticBackend
@@ -11,12 +11,63 @@ G2P（文字 -> IPA）、espeak-ng/phonemizer 初始化與快取由 backend 單�
 
 from __future__ import annotations
 
-import Levenshtein
+from functools import lru_cache
 
 from phonofix.backend import EnglishPhoneticBackend, get_english_backend
 from phonofix.core.phonetic_interface import PhoneticSystem
 
 from .config import EnglishPhoneticConfig
+
+_VOWELS = frozenset("aeiouɪɛæɑɔʌəɐʊɚɝɜᵻ")
+_WEAK = frozenset("jwh")
+
+
+@lru_cache(maxsize=1024)
+def _substitution_costs(a: str) -> dict[str, float]:
+    """音素 a 換成其他音素的成本：同音 0、同群組 0.3、母音互換或口音常見的互換 0.5；不在表裡的是 1"""
+    costs = dict.fromkeys(_VOWELS, 0.5) if a in _VOWELS else {}
+    for group in EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS:
+        if a in group:
+            costs.update(dict.fromkeys(group, 0.3))
+    for pair in EnglishPhoneticConfig.ACCENT_PHONEME_PAIRS:
+        if a in pair:
+            for b in pair:
+                costs[b] = min(costs.get(b, 1.0), 0.5)
+    costs[a] = 0.0
+    return costs
+
+
+@lru_cache(maxsize=50000)
+def _weighted_distance(a: str, b: str) -> float:
+    """
+    加權編輯距離。
+
+    只用這一把尺：先前取「原始／群組／子音骨架」三種距離的最小值，任何一種湊巧接近就算命中，
+    stage 會被當成 same page。
+
+    母音與弱音常被吞掉或補出來，增刪只算 0.6；子音增刪算 1。
+    """
+    light = _VOWELS | _WEAK
+    gaps_b = [0.6 if ch in light else 1.0 for ch in b]
+    row = [0.0] * (len(b) + 1)
+    for j, gap in enumerate(gaps_b):
+        row[j + 1] = row[j] + gap
+    # 內圈刻意不呼叫函式：這是模糊比對最熱的一段
+    for ca in a:
+        costs = _substitution_costs(ca)
+        gap_a = 0.6 if ca in light else 1.0
+        diagonal = row[0]
+        left = row[0] = diagonal + gap_a
+        for j, cb in enumerate(b):
+            above = row[j + 1]
+            best = diagonal + (costs[cb] if cb in costs else 1.0)
+            if above + gap_a < best:
+                best = above + gap_a
+            if left + gaps_b[j] < best:
+                best = left + gaps_b[j]
+            diagonal = above
+            left = row[j + 1] = best
+    return row[-1]
 
 
 class EnglishPhoneticSystem(PhoneticSystem):
@@ -81,19 +132,7 @@ class EnglishPhoneticSystem(PhoneticSystem):
         if min_len > 0 and (max_len - min_len) / min_len > 0.8:
             return 1.0, False
 
-        ratio_raw = Levenshtein.distance(raw1, raw2) / max_len
-
-        g1 = self._map_to_phoneme_groups(raw1)
-        g2 = self._map_to_phoneme_groups(raw2)
-        g_max = max(len(g1), len(g2))
-        ratio_group = Levenshtein.distance(g1, g2) / g_max if g_max else ratio_raw
-
-        c1 = self._consonant_skeleton(raw1)
-        c2 = self._consonant_skeleton(raw2)
-        c_max = max(len(c1), len(c2))
-        ratio_cons = Levenshtein.distance(c1, c2) / c_max if c_max >= 4 else 1.0
-
-        error_ratio = min(ratio_raw, ratio_group, ratio_cons)
+        error_ratio = _weighted_distance(raw1, raw2) / max_len
         tolerance = self.get_tolerance(max_len)
 
         if raw1 and raw2 and not self._are_first_phonemes_similar(raw1, raw2):
@@ -115,59 +154,12 @@ class EnglishPhoneticSystem(PhoneticSystem):
         ipa = ipa.replace("ɡ", "g")
         return ipa
 
-    def _map_to_phoneme_groups(self, ipa: str) -> str:
-        """
-        將 IPA 字元映射到「音素群組代碼」以降低距離敏感度。
-
-        說明：
-        - EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS 定義了相近音的群組
-        - 把同群組音素映射成同一代碼（A/B/C...），可提高模糊匹配的召回率
-        """
-        mapped: list[str] = []
-        for ch in ipa:
-            code = None
-            for idx, group in enumerate(EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS):
-                if ch in group:
-                    code = chr(ord("A") + idx)
-                    break
-            mapped.append(code if code is not None else ch)
-        return "".join(mapped)
-
-    def _consonant_skeleton(self, ipa: str) -> str:
-        """
-        從 IPA 中抽出「子音骨架」字串。
-
-        用途：
-        - 有些 ASR 錯誤主要落在母音上；子音骨架距離能提供更穩定的判斷
-        - 僅在骨架足夠長（c_max >= 4）時納入評分，避免過短造成誤判
-        """
-        vowels = {
-            "a",
-            "e",
-            "i",
-            "o",
-            "u",
-            "ɪ",
-            "ɛ",
-            "æ",
-            "ɑ",
-            "ɔ",
-            "ʌ",
-            "ə",
-            "ɐ",
-            "ʊ",
-            "ɚ",
-            "ɝ",
-        }
-        weak = {"j", "w"}
-        return "".join([ch for ch in ipa if ch not in vowels and ch not in weak])
-
     def _are_first_phonemes_similar(self, phonetic1: str, phonetic2: str) -> bool:
         """
         檢查首音是否相容（作為額外保守門檻）。
 
         - 若首音差異過大，常代表完全不同詞彙，即使後續距離小也可能是誤命中
-        - 這裡使用 FUZZY_PHONEME_GROUPS 允許「首音同群組」的寬鬆匹配
+        - 首音同群組、或屬於口音常見的互換，都算相容
         """
         if not phonetic1 or not phonetic2:
             return True
@@ -175,27 +167,16 @@ class EnglishPhoneticSystem(PhoneticSystem):
         first1 = phonetic1[0]
         first2 = phonetic2[0]
 
-        if first1 == first2:
-            return True
-
-        for group in EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS:
-            if first1 in group and first2 in group:
-                return True
-
-        return False
+        return _substitution_costs(first1).get(first2, 1.0) <= 0.5
 
     def get_tolerance(self, length: int) -> float:
         """
         根據 IPA 長度選擇容錯閾值（越短越嚴格）。
 
         直覺：
-        - 短詞只要改一點就差很多，因此 tolerance 低
-        - 長詞允許更多差異，因此 tolerance 高
+        - 短詞換掉一個子音就是另一個字（open / Opus），因此 tolerance 低
+        - 真實誤聽的加權距離多落在 0.24 以下，0.25 以上幾乎都是不相干的單字
         """
         if length <= 3:
             return 0.15
-        if length <= 5:
-            return 0.25
-        if length <= 8:
-            return 0.35
-        return 0.40
+        return 0.17 if length <= 5 else 0.25

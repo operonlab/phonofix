@@ -14,12 +14,25 @@ term_mapping 格式（由 Engine normalize 後傳入）：
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict
 
 from phonofix.utils.aho_corasick import AhoCorasick
 
 from .config import EnglishPhoneticConfig
 from .types import EnglishIndexItem
+
+# 會因口音互換的首音要落在同一桶才比得到（見 EnglishPhoneticConfig.ACCENT_PHONEME_PAIRS）；
+# 桶只負責粗篩，合不合由相似度決定
+_BUCKET_ALIASES = {
+    **dict.fromkeys("pbfvwʍ", "p"),
+    **dict.fromkeys("tdkgɡɾθðszlɹr", "t"),
+}
+
+
+def spelling_key(text: str) -> str:
+    """逐字母比對用的鍵：忽略大小寫與分隔符，保留數字與 +#（C、C#、C++ 是不同的東西）"""
+    return re.sub(r"[^a-z0-9+#]", "", text.lower())
 
 
 def first_ipa_symbol(ipa: str) -> str | None:
@@ -51,6 +64,7 @@ def first_phoneme_group(ipa: str, *, config: Any = EnglishPhoneticConfig) -> int
     first = first_ipa_symbol(ipa)
     if not first:
         return None
+    first = _BUCKET_ALIASES.get(first, first)
     for idx, group in enumerate(config.FUZZY_PHONEME_GROUPS):
         if first in group:
             return idx
@@ -113,6 +127,12 @@ def build_search_index(
                 "canonical": str(item["canonical"]),
                 "phonetic": alias_phonetic,
                 "token_count": len(tokens),
+                "spelling": spelling_key(alias),
+                "digits": [ch for ch in alias if ch in "0123456789"],
+                "is_spelled": all(
+                    tokenizer.is_spelled_word(alias[start:end])
+                    for start, end in tokenizer.get_word_indices(alias)
+                ),
                 "keywords": list(item.get("keywords", [])),
                 "exclude_when": list(item.get("exclude_when", [])),
                 "weight": float(item.get("weight", 0.0) or 0.0),
@@ -173,7 +193,8 @@ def build_fuzzy_buckets(
 
     for item in search_index:
         token_count = int(item.get("token_count", 0) or 0)
-        min_len = max(1, token_count - 2)
+        # 縮寫的 token 數是字母數，但原文可能寫成一個字（http、gRPC）
+        min_len = 1 if item["is_spelled"] else max(1, token_count - 2)
         max_len = token_count + 3
 
         phonetic = str(item.get("phonetic") or "")

@@ -106,42 +106,72 @@ def calculate_pinyin_similarity(
     return window_pinyin_str, float(error_ratio), False
 
 
-def check_initials_match(
+# 逐音節比對的成本。聽錯通常是「音全對、最多一個聲調不同」或「只有一個音節走樣」；
+# 口音則是整個詞照同一種規律偏（師生 → 斯森），所以按「用到幾種口音」計，不按音節數計。
+_ACCENT_COST = 0.25
+_EXTRA_ACCENT_COST = 0.05
+_NEAR_SYLLABLE_COST = 0.6
+_TONE_COST = 0.25
+_SANDHI_TONE_COST = 0.1
+
+
+def _tone_cost(segment: int, target: int) -> float:
+    """聲調差異；輕聲不計，二三聲因連讀變調只算輕微差異"""
+    if segment == 5 or target == 5:
+        return 0.0
+    if {segment, target} == {2, 3}:
+        return _SANDHI_TONE_COST
+    return _TONE_COST
+
+
+def get_syllable_budget(word_len: int) -> float:
+    """整個詞可容許的總成本：兩字詞只容一處小差異，越長越寬"""
+    if word_len <= 2:
+        return 0.3
+    if word_len == 3:
+        return 0.65
+    return 0.22 * word_len
+
+
+def calculate_syllable_error(
     *,
-    engine: Any,
-    config: Any,
     utils: Any,
-    segment: str,
-    item: dict[str, Any],
-    segment_initials: tuple[str, ...] | None = None,
-) -> bool:
+    segment_syllables: tuple[str, ...],
+    segment_tones: tuple[int, ...],
+    target_syllables: tuple[str, ...],
+    target_tones: tuple[int, ...],
+) -> float | None:
     """
-    檢查聲母是否匹配
+    逐音節比對，回傳平均錯誤率；超出預算或無法對齊時回傳 None。
 
-    策略:
-    - 短詞 (<=3): 所有聲母都必須模糊匹配
-    - 長詞 (>3): 至少第一個聲母必須模糊匹配，避免 "在北車用" 被誤匹配到 "台北車站"
+    不把拼音接成一長串算編輯距離：那樣「時間 shijian」與「失焦 shijiao」只差一個字母，
+    整個音節與聲調都不同的事實會被稀釋掉。
     """
-    word_len = int(item["len"])
-    if bool(item.get("is_mixed")):
-        return True  # 混合語言詞跳過聲母檢查
+    n = len(target_syllables)
+    if n == 0 or not (len(segment_syllables) == len(segment_tones) == len(target_tones) == n):
+        return None
 
-    backend = engine.backend
-    window_initials = list(segment_initials if segment_initials is not None else backend.get_initials(segment))
-
-    if word_len <= 3:
-        if not utils.is_fuzzy_initial_match(window_initials, item["initials"]):
-            return False
-    else:
-        if window_initials and item["initials"]:
-            first_window = window_initials[0]
-            first_target = item["initials"][0]
-            if first_window != first_target:
-                group1 = config.FUZZY_INITIALS_MAP.get(first_window)
-                group2 = config.FUZZY_INITIALS_MAP.get(first_target)
-                if not (group1 and group2 and group1 == group2):
-                    return False
-    return True
+    # 詞裡的數字必定原樣相符，不能替漢字多掙預算
+    budget = get_syllable_budget(sum(1 for syllable in target_syllables if syllable.isalpha()))
+    total = 0.0
+    accents: set[str] = set()
+    for seg, seg_tone, tgt, tgt_tone in zip(
+        segment_syllables, segment_tones, target_syllables, target_tones
+    ):
+        if seg != tgt:
+            habits = utils.accent_habits(seg, tgt)
+            if habits is None:
+                total += _NEAR_SYLLABLE_COST if Levenshtein.distance(seg, tgt) == 1 else 1.0
+            else:
+                for habit in habits:
+                    if habit not in accents:
+                        total += _EXTRA_ACCENT_COST if accents else _ACCENT_COST
+                        accents.add(habit)
+        if seg_tone != tgt_tone:
+            total += _tone_cost(seg_tone, tgt_tone)
+        if total > budget + 1e-9:
+            return None
+    return total / n
 
 
 def calculate_final_score(
