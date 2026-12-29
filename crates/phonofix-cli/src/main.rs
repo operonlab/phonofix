@@ -260,7 +260,12 @@ struct Staging(PathBuf);
 impl Staging {
     fn new(dir: &Path) -> Result<Self> {
         let path = dir.join(format!(".phonofix-{}.tmp", std::process::id()));
-        fs::create_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder
+            .create(&path)
+            .map_err(|e| format!("{}: {e}", path.display()))?;
         Ok(Self(path))
     }
 }
@@ -368,7 +373,10 @@ fn batch(
 }
 
 fn atomic_write(temp: &Path, dest: &Path, data: &[u8], force: bool) -> io::Result<()> {
-    fs::write(temp, data)?;
+    // The placeholder may have been swapped for a link since the names were checked,
+    // so never write through what is there: create_new refuses anything that exists.
+    fs::remove_file(temp)?;
+    fs::File::create_new(temp)?.write_all(data)?;
     // Reserve the name so a concurrent creator cannot lose an existing file.
     if !force {
         fs::File::create_new(dest)?;
