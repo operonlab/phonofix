@@ -260,6 +260,7 @@ struct Staging(PathBuf);
 impl Staging {
     fn new(dir: &Path) -> Result<Self> {
         let path = dir.join(format!(".phonofix-{}.tmp", std::process::id()));
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
         std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
