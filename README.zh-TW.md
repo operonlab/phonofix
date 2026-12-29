@@ -44,16 +44,17 @@
 | 語言 | 中文、英文、日文、韓文 | 中文、英文、日文 |
 | 需要先裝 | 不用，單一執行檔 | Python 3.10 以上，英文要 espeak-ng |
 | 用詞轉換、跨文字比對、拼音輸入 | 有 | 沒有 |
-| 狀態 | 新版，還沒發布，要自己編譯 | 在 PyPI 上，只修錯 |
+| 狀態 | 0.1.0，Homebrew 和 GitHub Releases 都能裝 | 在 PyPI 上，只修錯 |
 
 這份 README 其餘部分講的是 Python 套件。
 
 ### 指令
 
 ```sh
-git clone https://github.com/operonlab/phonofix && cd phonofix
-cargo install --path crates/phonofix-cli
+brew install operonlab/tap/phonofix
 ```
+
+Windows 或不用 Homebrew 的話，到 [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.1.0) 下載對應系統的壓縮檔。要自己編譯就用 `cargo install --path crates/phonofix-cli`。
 
 字典由你提供，phonofix 不內建。寫正確的詞就好，不用列出各種錯法：
 

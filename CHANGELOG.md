@@ -6,10 +6,6 @@ This project follows Semantic Versioning (SemVer).
 
 ## [Unreleased]
 
-### Added
-
-- **A Rust edition in `crates/`**: library and `phonofix` CLI for Chinese, English, Japanese and Korean, one executable without Python or espeak-ng. It gives the same Chinese and English corrections as the Python engine paired with its bundled English pronunciation data, and adds literal word conversion (`convert`), cross-script matching, a guard for ordinary Chinese words, and pinyin input. Not released yet.
-
 ### Changed
 
 - The repository moved to `operonlab/phonofix`.
@@ -27,6 +23,20 @@ This project follows Semantic Versioning (SemVer).
 ### Removed
 
 - `run_suite`, `run_scenario`, `check_ci_thresholds` and the suite constants of `phonofix.bench.runner`. They timed fakes against absolute ops/sec; nothing outside their own tests used them.
+
+## [cli-0.1.0] - 2026-12-29
+
+First release of the Rust command-line tool. It has its own version numbers and `cli-v*` tags; the Python package continues as `v*`.
+
+### Added
+
+- **`phonofix`, one executable for Chinese, English, Japanese and Korean**, without Python or espeak-ng. It gives the same Chinese and English corrections as the Python engine paired with its bundled English pronunciation data, and adds literal word conversion (`convert`), cross-script matching, a guard for ordinary Chinese words, and pinyin input.
+
+### Known limits
+
+- About 62 MB, most of it the embedded Japanese dictionary.
+- Japanese and Korean were checked on synthesized speech, not on recordings of people.
+- A dictionary of around 1,000 terms that differ from each other by one or two sounds can take tens of seconds on a full article.
 
 ## [0.5.1] - 2026-12-01
 

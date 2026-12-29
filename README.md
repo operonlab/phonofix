@@ -44,16 +44,17 @@
 | Languages | Chinese, English, Japanese, Korean | Chinese, English, Japanese |
 | Needs | nothing; one executable | Python 3.10+, espeak-ng for English |
 | Word conversion, cross-script matching, pinyin input | yes | no |
-| Status | new, not released yet: build from source | on PyPI, fixes only |
+| Status | 0.1.0, on Homebrew and GitHub Releases | on PyPI, fixes only |
 
 The rest of this README describes the Python package.
 
 ### The CLI
 
 ```sh
-git clone https://github.com/operonlab/phonofix && cd phonofix
-cargo install --path crates/phonofix-cli
+brew install operonlab/tap/phonofix
 ```
+
+Windows, or without Homebrew: download the archive for your system from [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.1.0). From source: `cargo install --path crates/phonofix-cli`.
 
 You supply the terms; phonofix ships no dictionary. Write the correct spelling, not the mistakes:
 
