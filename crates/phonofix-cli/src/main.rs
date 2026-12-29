@@ -2,10 +2,13 @@
 use clap::{Parser, ValueEnum};
 use phonofix::{Corrector, Dictionary, Lang, Result};
 use std::{
+    collections::HashSet,
     fs,
-    io::{self, Read, Write},
+    io::{self, BufRead, Write},
+    num::NonZeroUsize,
     path::{Path, PathBuf},
     process::ExitCode,
+    thread,
 };
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -23,30 +26,48 @@ enum Cli {
     /// Print the embedded data notices and license texts.
     Licenses,
     /// Correct text from a positional argument or standard input.
-    Correct {
-        /// Select the dictionary language or detect it per term.
-        #[arg(long, value_enum, default_value = "auto")]
-        lang: Language,
-        /// Leave this exact phrase untouched (repeatable).
-        #[arg(long)]
-        protect: Vec<String>,
-        /// Apply literal aliases and conversions only.
-        #[arg(long)]
-        exact: bool,
-        /// Recover English terms from Chinese or katakana pronunciations.
-        #[arg(long)]
-        cross_script: bool,
-        /// Protect common Chinese words from phonetic edits.
-        #[arg(long)]
-        word_guard: bool,
-        #[command(flatten)]
-        input: Input,
-    },
+    Correct(Correct),
     /// Replace whitespace-separated Mandarin syllables with dictionary terms.
     Pinyin {
+        text: Option<String>,
         #[command(flatten)]
         input: Input,
     },
+}
+#[derive(clap::Args)]
+struct Correct {
+    /// Select the dictionary language or detect it per term.
+    #[arg(long, value_enum, default_value = "auto")]
+    lang: Language,
+    /// Leave this exact phrase untouched (repeatable).
+    #[arg(long)]
+    protect: Vec<String>,
+    /// Apply literal aliases and conversions only.
+    #[arg(long)]
+    exact: bool,
+    /// Recover English terms from Chinese or katakana pronunciations.
+    #[arg(long)]
+    cross_script: bool,
+    /// Protect common Chinese words from phonetic edits.
+    #[arg(long)]
+    word_guard: bool,
+    /// Limit workers across files and within each file.
+    #[arg(long, default_value_t = default_jobs())]
+    jobs: NonZeroUsize,
+    /// Flush each stdin line immediately. Keywords apply only to that line.
+    #[arg(long, conflicts_with_all = ["out_dir", "text"])]
+    stream: bool,
+    /// Correct files into this directory, keeping their names (append .json for JSON).
+    #[arg(long, value_name = "DIR", requires = "text")]
+    out_dir: Option<PathBuf>,
+    /// Replace existing batch outputs, never inputs.
+    #[arg(long, requires = "out_dir")]
+    force: bool,
+    /// Text, or one or more input files with --out-dir.
+    #[arg(value_name = "TEXT_OR_FILE")]
+    text: Vec<PathBuf>,
+    #[command(flatten)]
+    input: Input,
 }
 #[derive(clap::Args)]
 struct Input {
@@ -59,8 +80,6 @@ struct Input {
     /// Print the corrected text and changes as JSON.
     #[arg(long)]
     json: bool,
-    /// Read this text instead of standard input.
-    text: Option<String>,
 }
 fn read_dict(path: &Path) -> Result<Dictionary> {
     let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -78,15 +97,7 @@ fn read_dict(path: &Path) -> Result<Dictionary> {
 }
 
 fn run() -> Result<()> {
-    let (
-        Input {
-            terms,
-            term,
-            json,
-            text,
-        },
-        mode,
-    ) = match Cli::parse() {
+    match Cli::parse() {
         Cli::Licenses => {
             let mut stdout = io::stdout().lock();
             for (name, body) in [
@@ -103,29 +114,19 @@ fn run() -> Result<()> {
             ] {
                 writeln!(stdout, "{name}\n{body}").map_err(|e| e.to_string())?;
             }
-            return stdout.flush().map_err(|e| e.to_string());
+            stdout.flush().map_err(|e| e.to_string())
         }
-        Cli::Correct {
-            lang,
-            protect,
-            exact,
-            cross_script,
-            word_guard,
-            input,
-        } => (
-            input,
-            Some((
-                lang,
-                protect,
-                exact,
-                phonofix::Options {
-                    cross_script,
-                    word_guard,
-                },
-            )),
-        ),
-        Cli::Pinyin { input } => (input, None),
-    };
+        Cli::Correct(args) => correct(args),
+        Cli::Pinyin { input, text } => {
+            let (dict, json) = dictionary(input)?;
+            let result = Corrector::from_dict(Lang::Zh, dict.split_languages().1, &[])?
+                .correct_pinyin(&read_text(text)?)?;
+            print_result(json, &result.text, &result)
+        }
+    }
+}
+
+fn dictionary(Input { terms, term, json }: Input) -> Result<(Dictionary, bool)> {
     let mut dict = if let Some(path) = terms {
         read_dict(&path).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
@@ -139,41 +140,242 @@ fn run() -> Result<()> {
             dict.0.push((t, Default::default()))
         }
     }
-    let input = match text {
-        Some(s) => s,
-        None => {
-            let mut s = String::new();
-            io::stdin()
-                .read_to_string(&mut s)
-                .map_err(|e| format!("stdin: {e}"))?;
-            s
-        }
+    Ok((dict, json))
+}
+
+fn read_text(text: Option<String>) -> Result<String> {
+    match text {
+        Some(text) => Ok(text),
+        None => io::read_to_string(io::stdin()).map_err(|e| format!("stdin: {e}")),
+    }
+}
+
+fn correct(args: Correct) -> Result<()> {
+    let Correct {
+        lang,
+        protect,
+        exact,
+        cross_script,
+        word_guard,
+        jobs,
+        stream,
+        out_dir,
+        force,
+        text,
+        input,
+    } = args;
+    let jobs = jobs.get();
+    let (dict, json) = dictionary(input)?;
+    let options = phonofix::Options {
+        cross_script,
+        word_guard,
     };
-    let Some((lang, protect, exact, options)) = mode else {
-        let result = Corrector::from_dict(Lang::Zh, dict.split_languages().1, &[])?
-            .correct_pinyin(&input)?;
-        return print_result(json, &result.text, &result);
+    let mut engines = match lang {
+        Language::En => vec![Corrector::from_dict(Lang::En, dict, &protect)?],
+        Language::Zh => vec![Corrector::from_dict(Lang::Zh, dict, &protect)?],
+        Language::Ja => vec![Corrector::from_dict(Lang::Ja, dict, &protect)?],
+        Language::Ko => vec![Corrector::from_dict(Lang::Ko, dict, &protect)?],
+        Language::Auto => Corrector::auto_all_with_jobs(dict, &protect, jobs)?,
     };
-    let engine = |lang, dict| -> Result<Corrector> {
-        let mut c = Corrector::from_dict(lang, dict, &protect)?;
-        c.options = options;
-        Ok(c)
-    };
-    let result = match lang {
-        Language::En => engine(Lang::En, dict)?.correct_with_changes(&input, exact)?,
-        Language::Zh => engine(Lang::Zh, dict)?.correct_with_changes(&input, exact)?,
-        Language::Ja => engine(Lang::Ja, dict)?.correct_with_changes(&input, exact)?,
-        Language::Ko => engine(Lang::Ko, dict)?.correct_with_changes(&input, exact)?,
-        Language::Auto => {
-            let mut engines = Corrector::auto_all(dict, &protect)?;
-            for c in &mut engines {
-                c.options = options;
-            }
-            Corrector::correct_all(&engines, &input, exact)?
-        }
-    };
+    for engine in &mut engines {
+        engine.options = options;
+    }
+    let correct = |text: &str, n| Corrector::correct_all_with_jobs(&engines, text, exact, n);
+    if stream {
+        return stream_lines(json, |s| correct(s, jobs));
+    }
+    if let Some(dir) = out_dir {
+        return batch(&text, &dir, json, force, jobs, correct);
+    }
+    if text.len() > 1 {
+        return Err("multiple files require --out-dir".into());
+    }
+    let text = text
+        .into_iter()
+        .next()
+        .map(|s| {
+            s.into_os_string()
+                .into_string()
+                .map_err(|_| "invalid UTF-8 text")
+        })
+        .transpose()?;
+    let result = correct(&read_text(text)?, jobs)?;
     print_result(json, &result.text, &result)
 }
+
+fn default_jobs() -> NonZeroUsize {
+    thread::available_parallelism()
+        .unwrap_or(NonZeroUsize::MIN)
+        .min(NonZeroUsize::new(8).unwrap())
+}
+
+fn encode(result: phonofix::Correction, json: bool) -> Result<Vec<u8>> {
+    if json {
+        serde_json::to_vec(&result).map_err(|e| e.to_string())
+    } else {
+        Ok(result.text.into_bytes())
+    }
+}
+
+fn stream_lines(json: bool, correct: impl Fn(&str) -> Result<phonofix::Correction>) -> Result<()> {
+    let mut stdin = io::stdin().lock();
+    let mut stdout = io::stdout().lock();
+    let mut line = String::new();
+    for number in 1usize.. {
+        line.clear();
+        if stdin
+            .read_line(&mut line)
+            .map_err(|e| format!("stdin line {number}: {e}"))?
+            == 0
+        {
+            break;
+        }
+        let body = line
+            .strip_suffix("\r\n")
+            .or_else(|| line.strip_suffix('\n'))
+            .unwrap_or(&line);
+        let output = encode(correct(body)?, json)?;
+        if let Err(e) = stdout
+            .write_all(&output)
+            .and_then(|_| stdout.write_all(&line.as_bytes()[body.len()..]))
+            .and_then(|_| stdout.flush())
+        {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                break;
+            }
+            return Err(e.to_string());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn identity(meta: fs::Metadata) -> (u64, u64) {
+    use std::os::unix::fs::MetadataExt;
+    (meta.dev(), meta.ino())
+}
+
+fn batch(
+    files: &[PathBuf],
+    dir: &Path,
+    json: bool,
+    force: bool,
+    jobs: usize,
+    correct: impl Fn(&str, usize) -> Result<phonofix::Correction> + Sync,
+) -> Result<()> {
+    fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let inputs: HashSet<_> = files.iter().filter_map(|p| p.canonicalize().ok()).collect();
+    #[cfg(unix)]
+    let identities: HashSet<_> = files
+        .iter()
+        .filter_map(|p| p.metadata().ok())
+        .map(identity)
+        .collect();
+    let mut names = HashSet::new();
+    let mut outputs = Vec::new();
+    for file in files {
+        let mut name = file
+            .file_name()
+            .ok_or_else(|| format!("invalid filename: {}", file.display()))?
+            .to_owned();
+        if json {
+            name.push(".json");
+        }
+        // These systems treat a.txt and A.txt as one file.
+        let key = if cfg!(any(target_os = "macos", windows)) {
+            name.to_string_lossy().to_lowercase().into()
+        } else {
+            name.clone()
+        };
+        if !names.insert(key) {
+            return Err(format!("duplicate filename: {}", file.display()));
+        }
+        let dest = dir.join(name);
+        let meta = match dest.symlink_metadata() {
+            Ok(m) => Some(m),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("{}: {e}", dest.display())),
+        };
+        if let Some(meta) = meta {
+            if !force || meta.is_dir() {
+                return Err(format!("{} already exists", dest.display()));
+            }
+            let resolved = dest
+                .canonicalize()
+                .map_err(|e| format!("{}: {e}", dest.display()))?;
+            let is_input = inputs.contains(&resolved);
+            #[cfg(unix)]
+            let is_input = is_input
+                || identities.contains(&identity(
+                    resolved
+                        .metadata()
+                        .map_err(|e| format!("{}: {e}", dest.display()))?,
+                ));
+            if is_input {
+                return Err(format!("refusing to overwrite input {}", dest.display()));
+            }
+        }
+        outputs.push(dest);
+    }
+    let workers = jobs.min(files.len());
+    let process = |index: usize| -> Result<()> {
+        let input = fs::read_to_string(&files[index]).map_err(|e| e.to_string())?;
+        let mut data = encode(correct(&input, jobs / workers)?, json)?;
+        if json {
+            data.push(b'\n');
+        }
+        let dest = &outputs[index];
+        let temp = dir.join(format!(".phonofix-{}-{index}.tmp", std::process::id()));
+        atomic_write(&temp, dest, &data, force).map_err(|e| format!("{}: {e}", dest.display()))
+    };
+    let worker = |start| {
+        let mut failed = false;
+        for i in (start..files.len()).step_by(workers) {
+            if let Err(e) = process(i) {
+                eprintln!("{}: {e}", files[i].display());
+                failed = true;
+            }
+        }
+        failed
+    };
+    let failed = thread::scope(|scope| {
+        let handles: Vec<_> = (1..workers)
+            .map(|i| scope.spawn(move || worker(i)))
+            .collect();
+        let mut failed = worker(0);
+        for handle in handles {
+            failed |= handle.join().unwrap();
+        }
+        failed
+    });
+    if failed {
+        Err("some files failed".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn atomic_write(temp: &Path, dest: &Path, data: &[u8], force: bool) -> io::Result<()> {
+    let mut file = fs::File::create_new(temp)?;
+    let written = file.write_all(data);
+    drop(file);
+    let result = written.and_then(|_| {
+        // Reserve the name so a concurrent creator cannot lose an existing file.
+        if !force {
+            fs::File::create_new(dest)?;
+        }
+        let renamed = fs::rename(temp, dest);
+        if !force && renamed.is_err() {
+            let _ = fs::remove_file(dest);
+        }
+        renamed
+    });
+    if result.is_err() {
+        let _ = fs::remove_file(temp);
+    }
+    result
+}
+
 fn print_result(json: bool, text: &str, result: &impl serde::Serialize) -> Result<()> {
     let mut stdout = io::stdout().lock();
     if json {

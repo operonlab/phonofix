@@ -309,3 +309,140 @@ fn cli_ja_errors_without_feature() {
     let err = String::from_utf8(out.stderr).unwrap();
     assert!(err.contains("ja"), "{err}");
 }
+
+#[test]
+fn streaming_flush_and_line_context() {
+    use std::io::{BufRead, BufReader};
+    let mut child = cli()
+        .args([
+            "--stream",
+            "--terms",
+            "tests/terms.yaml",
+            "--exact",
+            "--json",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    for (line, expected, ending) in [
+        ("Sonic 北車\r\n", "Sonnet 台北車站", "\r\n"),
+        ("北車\n", "北車", "\n"),
+        ("\n", "", "\n"),
+    ] {
+        input.write_all(line.as_bytes()).unwrap();
+        let mut result = String::new();
+        stdout.read_line(&mut result).unwrap();
+        assert_eq!(&result[result.trim_end().len()..], ending);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&result).unwrap()["text"],
+            expected
+        );
+    }
+    drop(input);
+    assert!(child.wait().unwrap().success());
+}
+
+#[test]
+fn stream_endings_and_errors() {
+    let run = |data: &[u8]| {
+        let mut child = cli()
+            .args(["--stream", "--term", "test", "--exact"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(data).unwrap();
+        child.wait_with_output().unwrap()
+    };
+    assert_eq!(run(b"a\r\n\nb").stdout, b"a\r\n\nb");
+    let bad = run(b"a\n\xff\n");
+    assert!(!bad.status.success());
+    assert!(String::from_utf8_lossy(&bad.stderr).contains("line 2"));
+    for args in [
+        vec!["--jobs", "0"],
+        vec!["--stream", "text"],
+        vec!["--stream", "--out-dir", "."],
+        vec!["--force"],
+        vec!["--out-dir", "."],
+    ] {
+        assert!(
+            !cli()
+                .args(["--term", "test"])
+                .args(args)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+}
+
+#[test]
+fn batch_preflight_and_partial_failure() {
+    use std::fs;
+    let root = std::env::temp_dir().join(format!("phonofix-batch-{}", std::process::id()));
+    fs::create_dir(&root).unwrap();
+    let a = root.join("a");
+    let b = root.join("b");
+    let dir = root.join("out");
+    fs::create_dir(&dir).unwrap();
+    for file in [&a, &b] {
+        fs::write(file, "Sonic").unwrap();
+    }
+    let run = |args: &[&str]| {
+        cli()
+            .args([
+                "--terms",
+                "tests/terms.yaml",
+                "--exact",
+                "--jobs",
+                "3",
+                "--out-dir",
+            ])
+            .arg(&dir)
+            .arg(&a)
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let first = dir.join("a");
+    let second = dir.join("b");
+    fs::write(&second, "existing").unwrap();
+    assert!(!run(&[b.to_str().unwrap()]).status.success());
+    assert!(!run(&["--force", a.to_str().unwrap()]).status.success());
+    assert!(!first.exists());
+    assert_eq!(fs::read_to_string(&second).unwrap(), "existing");
+    #[cfg(unix)]
+    {
+        fs::remove_file(&second).unwrap();
+        std::os::unix::fs::symlink(&a, &second).unwrap();
+        assert!(!run(&["--force", b.to_str().unwrap()]).status.success());
+        assert!(!first.exists());
+        assert!(second.is_symlink());
+        fs::remove_file(&second).unwrap();
+    }
+    #[cfg(any(target_os = "macos", windows))]
+    {
+        let other = root.join("other");
+        fs::create_dir(&other).unwrap();
+        fs::write(other.join("A"), "Sonic").unwrap();
+        let clash = other.join("A");
+        assert!(!run(&[clash.to_str().unwrap()]).status.success());
+        assert!(!first.exists());
+    }
+    fs::write(&second, "old").unwrap();
+    assert!(run(&["--force", b.to_str().unwrap()]).status.success());
+    assert_eq!(fs::read_to_string(&second).unwrap(), "Sonnet");
+    let out = run(&["--json", root.join("missing").to_str().unwrap()]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("missing"));
+    let value: serde_json::Value =
+        serde_json::from_slice(&fs::read(dir.join("a.json")).unwrap()).unwrap();
+    assert_eq!(value["text"], "Sonnet");
+    assert_eq!(fs::read_to_string(&a).unwrap(), "Sonic");
+    fs::remove_dir_all(root).unwrap();
+}

@@ -44,7 +44,7 @@
 | 語言 | 中文、英文、日文、韓文 | 中文、英文、日文 |
 | 需要先裝 | 不用，單一執行檔 | Python 3.10 以上，英文要 espeak-ng |
 | 用詞轉換、跨文字比對、拼音輸入 | 有 | 沒有 |
-| 狀態 | 0.1.0，Homebrew 和 GitHub Releases 都能裝 | 在 PyPI 上，只修錯 |
+| 狀態 | 0.2.0，Homebrew 和 GitHub Releases 都能裝 | 在 PyPI 上，只修錯 |
 
 這份 README 其餘部分講的是 Python 套件。
 
@@ -54,7 +54,7 @@
 brew install operonlab/tap/phonofix
 ```
 
-Windows 或不用 Homebrew 的話，到 [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.1.0) 下載對應系統的壓縮檔。要自己編譯就用 `cargo install --path crates/phonofix-cli`。
+Windows 或不用 Homebrew 的話，到 [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.2.0) 下載對應系統的壓縮檔。要自己編譯就用 `cargo install --path crates/phonofix-cli`。
 
 字典由你提供，phonofix 不內建。寫正確的詞就好，不用列出各種錯法：
 
@@ -82,6 +82,10 @@ phonofix correct --term 台北車站 --term Sonnet "我在胎北車站用 Sonic"
 
 | 選項 | 作用 |
 |---|---|
+| `--jobs N` | 最多同時用 N 條執行緒，N 至少是 1。預設依可用核心數決定，最多用 8 條。 |
+| `--stream` | 從標準輸入讀一行就立刻輸出一行，關鍵字只看當行。加上 `--json` 後，每行會輸出一個 JSON 物件。 |
+| `--out-dir DIR FILE…` | 一次修正多個檔案，用原檔名寫到 DIR。加上 `--json` 後，檔名會再加上 `.json`。 |
+| `--force` | 允許覆寫已有的批次輸出檔。遇到同名輸入檔或可能蓋掉原檔時，整批都不會寫入。 |
 | `--json` | 列出每一處改動的位置和分數 |
 | `--cross-script` | 英文被聽成中文字或片假名時換回來（嗨酷 → Haiku） |
 | `--word-guard` | 一般中文詞不換 |

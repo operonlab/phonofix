@@ -94,3 +94,17 @@ fn arbitrary_utf8_and_long_inputs() {
         }
     }
 }
+
+#[cfg(feature = "ja")]
+#[test]
+fn equally_close_japanese_terms_resolve_in_dictionary_order() {
+    for names in [["佐藤一郎", "佐藤市郎"], ["佐藤市郎", "佐藤一郎"]] {
+        for _ in 0..12 {
+            let c = Corrector::new(Lang::Ja, json!(names)).unwrap();
+            assert_eq!(
+                c.correct("さとういちろうさん").unwrap(),
+                format!("{}さん", names[0])
+            );
+        }
+    }
+}

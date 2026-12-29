@@ -44,7 +44,7 @@
 | Languages | Chinese, English, Japanese, Korean | Chinese, English, Japanese |
 | Needs | nothing; one executable | Python 3.10+, espeak-ng for English |
 | Word conversion, cross-script matching, pinyin input | yes | no |
-| Status | 0.1.0, on Homebrew and GitHub Releases | on PyPI, fixes only |
+| Status | 0.2.0, on Homebrew and GitHub Releases | on PyPI, fixes only |
 
 The rest of this README describes the Python package.
 
@@ -54,7 +54,7 @@ The rest of this README describes the Python package.
 brew install operonlab/tap/phonofix
 ```
 
-Windows, or without Homebrew: download the archive for your system from [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.1.0). From source: `cargo install --path crates/phonofix-cli`.
+Windows, or without Homebrew: download the archive for your system from [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.2.0). From source: `cargo install --path crates/phonofix-cli`.
 
 You supply the terms; phonofix ships no dictionary. Write the correct spelling, not the mistakes:
 
@@ -82,6 +82,10 @@ Japanese and Korean terms go in the same file. Japanese names need their reading
 
 | Option | What it does |
 |---|---|
+| `--jobs N` | Use at most N workers (at least 1). Defaults to the available cores, up to 8 |
+| `--stream` | Read stdin one line at a time and flush each result immediately. Keywords only see that line. Use `--json` for one object per line |
+| `--out-dir DIR FILE…` | Correct files together and keep their names in DIR. With `--json`, append `.json` to each name |
+| `--force` | Replace existing batch outputs. Input files and duplicate names are always rejected |
 | `--json` | Print every change with its byte range and score |
 | `--cross-script` | Recover English heard as Chinese characters or katakana (嗨酷 → Haiku) |
 | `--word-guard` | Leave ordinary Chinese words alone |

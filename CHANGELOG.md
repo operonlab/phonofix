@@ -24,6 +24,22 @@ This project follows Semantic Versioning (SemVer).
 
 - `run_suite`, `run_scenario`, `check_ci_thresholds` and the suite constants of `phonofix.bench.runner`. They timed fakes against absolute ops/sec; nothing outside their own tests used them.
 
+## [cli-0.2.0] - 2026-12-30
+
+### Added
+
+- `correct --stream` corrects standard input line by line and returns each line at once, for live captions. Keywords only see that line. With `--json`, one object per line.
+- `correct --out-dir DIR FILE…` corrects several files in one go and never touches the originals. `--force` replaces earlier outputs.
+- `correct --jobs N` limits how many threads are used. The default is the number of available cores, up to eight. The result is the same for any number.
+
+### Changed
+
+- Much faster with large dictionaries. With 1,000 terms on a text of about 100,000 characters, on an Apple silicon Mac: Japanese terms that sound almost alike 10 s to under 1 s (worst case 38 s to under 1 s), English phrases with the same first word 14 s to about 1 s, unrelated Japanese terms 2.3 s to about 0.5 s. Long texts are also split at line breaks and corrected in parallel, which is faster again. Except for the fix below, corrections are unchanged.
+
+### Fixed
+
+- When two Japanese terms sounded equally close (佐藤一郎, 佐藤市郎), the same input could give a different one on each run. The term listed first in the dictionary now wins.
+
 ## [cli-0.1.0] - 2026-12-29
 
 First release of the Rust command-line tool. It has its own version numbers and `cli-v*` tags; the Python package continues as `v*`.

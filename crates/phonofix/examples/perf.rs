@@ -38,6 +38,21 @@ fn main() -> Result<ExitCode, String> {
         ok &= elapsed <= limit && result.changes.len() == expected;
     }
 
+    // Terms that share a long beginning, against text that contains that beginning.
+    {
+        let near: Vec<String> = terms.iter().map(|w| format!("Kubernetes {w}")).collect();
+        let text = body.join(" kuber netties ");
+        let now = Instant::now();
+        let c = Corrector::new(Lang::En, serde_json::json!(near))?;
+        let result = c.correct_with_changes(&text, false)?;
+        let (elapsed, limit) = (now.elapsed().as_secs_f64(), 3.0);
+        println!(
+            "en 1000 shared-prefix phrases: {elapsed:.6}s, {} changes, limit {limit}s",
+            result.changes.len()
+        );
+        ok &= elapsed <= limit;
+    }
+
     // Korean worst-case: 1,000 same-syllable-count terms (all 4-syllable, diverse onsets)
     // against 100,000 chars made of 4-syllable eojeols <= 3s.
     {
@@ -96,6 +111,17 @@ fn main() -> Result<ExitCode, String> {
         let limit = 3.0;
         println!(
             "ja 1000 shared-prefix same-len x 100k chars: {elapsed:.6}s including build {build:?}, {} changes, limit {limit}s",
+            result.changes.len()
+        );
+        ok &= elapsed <= limit;
+
+        // The shared beginning itself occurs in the text, so every term is a candidate.
+        let near_text = "東京大学で研究する。昨日は雨が降っていた。".repeat(2500);
+        let now = Instant::now();
+        let result = c.correct_with_changes(&near_text, false)?;
+        let elapsed = now.elapsed().as_secs_f64();
+        println!(
+            "ja 1000 near-identical candidates x 50k chars: {elapsed:.6}s, {} changes, limit {limit}s",
             result.changes.len()
         );
         ok &= elapsed <= limit;
