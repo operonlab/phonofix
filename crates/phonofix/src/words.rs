@@ -155,12 +155,23 @@ pub fn segment(text: &str) -> Result<Vec<Token>> {
     Ok(route)
 }
 
+// Conversion spans index the original text by Unicode scalar position.
+fn conversion_key(s: &str, map: &Map) -> String {
+    let folded = fold(s, map);
+    let lower = folded.to_lowercase();
+    if lower.chars().count() == folded.chars().count() {
+        lower
+    } else {
+        folded.to_ascii_lowercase()
+    }
+}
+
 pub fn convert(scan: &mut Scan) -> Result<()> {
     let engine = scan.engine;
     let Some(map) = engine.fold_map else {
         return Ok(());
     };
-    let folded = fold(scan.text, map).to_ascii_lowercase();
+    let folded = conversion_key(scan.text, map);
     let b = boundaries(&folded);
     let chars: Vec<_> = folded.chars().collect();
     let mut protected = scan.busy.clone();
@@ -186,13 +197,13 @@ pub fn convert(scan: &mut Scan) -> Result<()> {
         .iter()
         .flat_map(|(_, c)| &c.convert)
         .filter(|s| s.contains(pinyin::han))
-        .map(|s| fold(s, map).to_ascii_lowercase())
+        .map(|s| conversion_key(s, map))
         .collect();
     for term in &engine.protected {
         if !term.contains(pinyin::han) {
             continue;
         }
-        let key = fold(term, map).to_ascii_lowercase();
+        let key = conversion_key(term, map);
         let len = term.chars().count();
         let mixed = term.bytes().any(|b| b.is_ascii_alphabetic())
             && sources.iter().any(|s| key.contains(s))
@@ -212,7 +223,7 @@ pub fn convert(scan: &mut Scan) -> Result<()> {
             continue;
         }
         for source in cfg.convert.iter().filter(|s| !s.is_empty()) {
-            let key = fold(source, map).to_ascii_lowercase();
+            let key = conversion_key(source, map);
             let len = key.chars().count();
             for (i, &offset) in b.iter().enumerate() {
                 if !folded[offset..].starts_with(&key) {

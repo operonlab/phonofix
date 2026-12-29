@@ -61,8 +61,8 @@ fn syllable(s: &str) -> String {
     };
     format!("{initial}{vowel}")
 }
-fn kana(c: char) -> bool {
-    matches!(c, 'ァ'..='ヺ' | 'ー' | '・')
+pub(super) fn katakana(c: char) -> bool {
+    matches!(c, 'ァ'..='ヺ' | 'ー')
 }
 fn mora(c: char) -> Option<&'static str> {
     let rows = [
@@ -283,13 +283,17 @@ pub fn find(scan: &mut Scan) -> Result<()> {
     let mut i = 0;
     while i < chars.len() {
         let start = i;
-        if kana(chars[i]) {
-            while i < chars.len() && kana(chars[i]) {
+        if katakana(chars[i]) {
+            while i < chars.len() && (katakana(chars[i]) || chars[i] == '・') {
                 i += 1
             }
-            if !match_kana(scan, &targets, start, i) && chars[start..i].contains(&'・') {
+            let mut end = i;
+            while chars[end - 1] == '・' {
+                end -= 1;
+            }
+            if !match_kana(scan, &targets, start, end) && chars[start..end].contains(&'・') {
                 let mut left = start;
-                for part in chars[start..i].split(|&c| c == '・') {
+                for part in chars[start..end].split(|&c| c == '・') {
                     if !part.is_empty() {
                         match_kana(scan, &targets, left, left + part.len());
                     }

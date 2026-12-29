@@ -120,7 +120,7 @@ pub(super) fn parse(input: &str) -> Result<Vec<Syllable>> {
     let mut start = None;
     let mut syllables = Vec::new();
     for (end, c) in input.char_indices().chain([(input.len(), ' ')]) {
-        if c.is_alphanumeric() {
+        if c.is_ascii_alphanumeric() || matches!(c, 'ü' | 'Ü') {
             start.get_or_insert(end);
         } else if let Some(start) = start.take() {
             let s = &input[start..end];

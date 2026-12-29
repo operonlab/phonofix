@@ -114,6 +114,9 @@ struct Item {
     sound: Sound,
 }
 enum Sound {
+    // Literal-only aliases must not re-enter via phonetic matching.
+    AsciiLiteral,
+    KanaLiteral,
     Zh(zh::Sound),
     En(en::Sound),
 }
@@ -204,7 +207,7 @@ impl Corrector {
         }
         items.sort_by_key(|i| {
             Reverse(match &i.sound {
-                Sound::Zh(_) => i.len,
+                Sound::Zh(_) | Sound::AsciiLiteral | Sound::KanaLiteral => i.len,
                 Sound::En(s) => s.count,
             })
         });
@@ -225,6 +228,11 @@ impl Corrector {
         let mut en = Self::from_dict(Lang::En, en, protect)?;
         let mut zh = Self::from_dict(Lang::Zh, zh, protect)?;
         zh.native_terms = Some(zh.dict.0.len());
+        for item in &mut zh.items {
+            if item.explicit && item.alias.is_ascii() {
+                item.sound = Sound::AsciiLiteral;
+            }
+        }
         if en.fold_map.is_some() {
             en.protected
                 .extend(zh.dict.0.iter().map(|(term, _)| term.clone()));
@@ -232,6 +240,15 @@ impl Corrector {
         let mut ids = HashMap::new();
         let mut keep = Vec::new();
         for mut item in std::mem::take(&mut en.items) {
+            if item.explicit
+                && item
+                    .alias
+                    .contains(|c| cross::katakana(c) || ('ぁ'..='ゖ').contains(&c))
+            {
+                item.sound = Sound::KanaLiteral;
+                keep.push(item);
+                continue;
+            }
             if !item.explicit || !item.alias.contains(pinyin::han) {
                 keep.push(item);
                 continue;
@@ -305,16 +322,36 @@ impl Corrector {
             if item.alias == self.dict.0[item.id].0 || !scan.allowed[item.id] {
                 continue;
             }
+            let ignore_case = matches!(item.sound, Sound::AsciiLiteral)
+                || (self.lang == Lang::En && item.explicit && item.alias.is_ascii());
             for (start, &byte) in scan.b.iter().enumerate() {
-                if text[byte..].starts_with(&item.alias) {
+                let matches = if ignore_case {
+                    text.as_bytes()[byte..]
+                        .get(..item.len)
+                        .is_some_and(|s| s.eq_ignore_ascii_case(item.alias.as_bytes()))
+                } else {
+                    text[byte..].starts_with(&item.alias)
+                };
+                if matches {
                     hits.push((start + item.len, Reverse(item.len), item));
                 }
             }
         }
         hits.sort_by_key(|&(end, len, _)| (end, len));
         for (end, Reverse(len), item) in hits {
-            if match self.lang {
-                Lang::Zh => {
+            let left = &text[..scan.b[end - len]];
+            let right = &text[scan.b[end]..];
+            if match item.sound {
+                Sound::AsciiLiteral => {
+                    !left.ends_with(|c: char| c.is_ascii_alphanumeric())
+                        && !right.starts_with(|c: char| c.is_ascii_alphanumeric())
+                }
+                Sound::KanaLiteral => {
+                    (!item.alias.starts_with(cross::katakana) || !left.ends_with(cross::katakana))
+                        && (!item.alias.ends_with(cross::katakana)
+                            || !right.starts_with(cross::katakana))
+                }
+                Sound::Zh(_) => {
                     let routed = self.native_terms.is_some()
                         && (!item.alias.contains(pinyin::han)
                             || !self.dict.0[item.id].0.contains(pinyin::han));
@@ -329,7 +366,7 @@ impl Corrector {
                             || !self.options.word_guard
                             || !scan.tokens[end - len].guarded(end - len, end))
                 }
-                Lang::En => edges.contains(&(end - len)) && edges.contains(&end),
+                Sound::En(_) => edges.contains(&(end - len)) && edges.contains(&end),
             } {
                 scan.add(item, end - len, end, 0.0)
             }
@@ -490,7 +527,7 @@ impl<'a> Scan<'a> {
             let mut ordered = Vec::new();
             for conversion in self.conversions {
                 self.changes.retain(|c| {
-                    if c.original == c.alias
+                    if c.original.eq_ignore_ascii_case(&c.alias)
                         && c.start < conversion.end
                         && conversion.start < c.end
                         && c.end - c.start > conversion.end - conversion.start

@@ -175,7 +175,8 @@ fn licenses() {
 
 #[test]
 fn packaged_notices_match_sources() {
-    let notices = include_str!("../../../THIRD_PARTY_NOTICES.md");
+    let notices =
+        include_str!("../../../THIRD_PARTY_NOTICES.md").replace("crates/phonofix/data/", "data/");
     let out = Command::new(env!("CARGO_BIN_EXE_phonofix"))
         .arg("licenses")
         .output()
@@ -185,10 +186,13 @@ fn packaged_notices_match_sources() {
     assert!(printed.contains(&notices.replace("\r\n", "\n")));
     assert!(printed.contains(&include_str!("../../../LICENSE").replace("\r\n", "\n")));
     for name in ["cmudict", "g2p_en", "ipadic", "jieba", "opencc", "pypinyin"] {
-        let raw = std::fs::read(format!("../phonofix/data/{name}.LICENSE")).unwrap();
-        // The IPADIC file ends with two non-text bytes after its final paragraph.
-        let body = raw.split(|&b| b == 0xf7).next().unwrap();
-        let body = std::str::from_utf8(body).unwrap().replace("\r\n", "\n");
+        let body = std::fs::read_to_string(format!("../phonofix/data/{name}.LICENSE")).unwrap();
+        assert_eq!(
+            body,
+            std::fs::read_to_string(format!("data/{name}.LICENSE")).unwrap()
+        );
+        assert!(notices.contains(&format!("](data/{name}.LICENSE)")));
+        let body = body.replace("\r\n", "\n");
         assert!(printed.contains(body.trim()), "{name}");
     }
     for dir in [".", "../phonofix"] {

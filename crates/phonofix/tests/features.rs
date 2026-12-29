@@ -373,3 +373,90 @@ fn conversion_over_homophone() {
     .unwrap();
     assert_eq!(c.correct("視頻").unwrap(), "影片");
 }
+
+#[test]
+fn review_pinyin_han_edges() {
+    let c = Corrector::new(Lang::Zh, json!({"台北車站":["北車"]})).unwrap();
+    for (left, right) in [("我去", ""), ("", "在哪"), ("去", "玩")] {
+        let r = c
+            .correct_pinyin(&format!("{left}tai1 bei3 che1 zhan4{right}"))
+            .unwrap();
+        assert_eq!(r.text, format!("{left}台北車站{right}"));
+    }
+}
+
+#[test]
+fn review_kana_dots() {
+    let mut c = Corrector::new(Lang::En, json!(["Haiku", "Claude"])).unwrap();
+    c.options.cross_script = true;
+    #[cfg(feature = "wordlist")]
+    assert_eq!(c.correct("項目・ハイク").unwrap(), "項目・Haiku");
+    let s = "・ハイク\n・クロード\n・・ハイク・・";
+    let r = c.correct_with_changes(s, false).unwrap();
+    assert_eq!(r.text, "・Haiku\n・Claude\n・・Haiku・・");
+    for ch in r.changes {
+        assert!(!s[ch.start..ch.end].contains('・'));
+    }
+}
+
+#[test]
+fn review_ascii_auto() {
+    let dict = phonofix::Dictionary::parse(
+        json!({"人工智慧":["artificial intelligence","AI"],"視窗":["win"]}),
+    )
+    .unwrap();
+    let (en, zh) = Corrector::auto(dict, &[]).unwrap();
+    for exact in [false, true] {
+        let s = "nonartificial intelligence WAIT OPENAI AI時代 window win視窗 1AI ai5 我Ai和WIN Artificial Intelligence";
+        assert_eq!(
+            en.correct_joint(&zh, s, exact).unwrap().text,
+            "nonartificial intelligence WAIT OPENAI 人工智慧時代 window 視窗視窗 1AI ai5 我人工智慧和視窗 人工智慧"
+        );
+    }
+}
+
+#[test]
+fn review_kana_auto() {
+    let dict = phonofix::Dictionary::parse(
+        json!({"Haiku":["ハイク","はいく"],"Nginx":["エンジンエックス"]}),
+    )
+    .unwrap();
+    let (en, zh) = Corrector::auto(dict, &[]).unwrap();
+    for exact in [true, false] {
+        assert_eq!(
+            en.correct_joint(
+                &zh,
+                "ハイクとエンジンエックス・はいく ハイキング アハイク ハイクス",
+                exact
+            )
+            .unwrap()
+            .text,
+            "HaikuとNginx・Haiku ハイキング アハイク ハイクス"
+        );
+    }
+}
+
+#[test]
+fn review_long_alias() {
+    let c = Corrector::new(
+        Lang::En,
+        json!({"BoxA":{"aliases":["my colour box"],"weight":9.0},"color":{"convert":["colour"]}}),
+    )
+    .unwrap();
+    for s in ["My Colour Box", "MY COLOUR BOX"] {
+        assert_eq!(c.correct(s).unwrap(), "BoxA");
+    }
+}
+
+#[test]
+fn review_unicode_convert() {
+    let c = Corrector::new(
+        Lang::En,
+        json!({"Café":{"convert":["café"]},"color":{"convert":["colour"]}}),
+    )
+    .unwrap();
+    assert_eq!(c.correct_exact("CAFÉ café").unwrap(), "Café Café");
+    let r = c.correct_with_changes("İ COLOUR", true).unwrap();
+    assert_eq!(r.text, "İ color");
+    assert_eq!(r.changes[0].start, 3);
+}
