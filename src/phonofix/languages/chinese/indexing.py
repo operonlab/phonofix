@@ -147,6 +147,6 @@ def build_fuzzy_buckets(*, search_index: list[ChineseIndexItem], config: Any) ->
         word_len = int(item["len"])
         initials = item.get("initials") or []
         first = initials[0] if initials else ""
-        group = config.FUZZY_INITIALS_MAP.get(first) or first or ""
+        group = config.initial_bucket(first)
         buckets.setdefault(word_len, {}).setdefault(group, []).append(item)
     return buckets

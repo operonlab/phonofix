@@ -106,23 +106,13 @@ def calculate_pinyin_similarity(
     return window_pinyin_str, float(error_ratio), False
 
 
-# 逐音節比對的成本。真實 ASR 誤辨的形狀是「音全對、最多一個聲調不同」或「只有一個音節走樣」，
-# 所以預算給得起其中一種，給不起兩種疊加。
-_FUZZY_SYLLABLE_COST = 0.3
+# 逐音節比對的成本。聽錯通常是「音全對、最多一個聲調不同」或「只有一個音節走樣」；
+# 口音則是整個詞照同一種規律偏（師生 → 斯森），所以按「用到幾種口音」計，不按音節數計。
+_ACCENT_COST = 0.25
+_EXTRA_ACCENT_COST = 0.05
 _NEAR_SYLLABLE_COST = 0.6
 _TONE_COST = 0.25
 _SANDHI_TONE_COST = 0.1
-
-
-def _syllable_cost(*, config: Any, utils: Any, segment: str, target: str) -> float:
-    """兩個不同音節的差異：0.3 已知模糊音、0.6 差一個字母、1 不同音"""
-    if target in (config.SPECIAL_SYLLABLE_MAP_UNIDIRECTIONAL.get(segment) or ()):
-        return _FUZZY_SYLLABLE_COST
-    if utils.check_finals_fuzzy_match(segment, target):
-        return _FUZZY_SYLLABLE_COST
-    if Levenshtein.distance(segment, target) == 1:
-        return _NEAR_SYLLABLE_COST
-    return 1.0
 
 
 def _tone_cost(segment: int, target: int) -> float:
@@ -145,7 +135,6 @@ def get_syllable_budget(word_len: int) -> float:
 
 def calculate_syllable_error(
     *,
-    config: Any,
     utils: Any,
     segment_syllables: tuple[str, ...],
     segment_tones: tuple[int, ...],
@@ -164,11 +153,19 @@ def calculate_syllable_error(
 
     budget = get_syllable_budget(n)
     total = 0.0
+    accents: set[str] = set()
     for seg, seg_tone, tgt, tgt_tone in zip(
         segment_syllables, segment_tones, target_syllables, target_tones
     ):
         if seg != tgt:
-            total += _syllable_cost(config=config, utils=utils, segment=seg, target=tgt)
+            habits = utils.accent_habits(seg, tgt)
+            if habits is None:
+                total += _NEAR_SYLLABLE_COST if Levenshtein.distance(seg, tgt) == 1 else 1.0
+            else:
+                for habit in habits:
+                    if habit not in accents:
+                        total += _EXTRA_ACCENT_COST if accents else _ACCENT_COST
+                        accents.add(habit)
         if seg_tone != tgt_tone:
             total += _tone_cost(seg_tone, tgt_tone)
         if total > budget + 1e-9:

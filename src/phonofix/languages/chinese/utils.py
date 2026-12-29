@@ -36,6 +36,7 @@ class ChinesePhoneticUtils:
         - 本工具類別不直接 import pypinyin；拼音計算由 backend 負責
         """
         self.config = config or ChinesePhoneticConfig
+        self._accent_cache = {}
         self.group_to_initials = self.config.build_group_to_initials_map()
         self._backend = backend or get_chinese_backend()
 
@@ -155,6 +156,39 @@ class ChinesePhoneticUtils:
                 if prefix1 == prefix2:
                     return True
         return False
+
+    def accent_habits(self, segment, target):
+        """
+        把 segment 聽成 target 需要哪幾種口音習慣；不是已知口音造成的就回傳 None
+
+        例：si → shi 是「平翹舌」，sen → sheng 是「平翹舌」加「前後鼻音」。
+        """
+        key = (segment, target)
+        if key not in self._accent_cache:
+            self._accent_cache[key] = self._find_accent_habits(segment, target)
+        return self._accent_cache[key]
+
+    def _find_accent_habits(self, segment, target):
+        habit = self.config.SYLLABLE_HABITS.get(frozenset((segment, target)))
+        if habit is None and target in self.config.SPECIAL_SYLLABLE_MAP_UNIDIRECTIONAL.get(segment, ()):
+            habit = f"{segment}>{target}"
+        if habit is not None:
+            return (habit,)
+
+        init1, final1 = self.extract_initial_final(segment)
+        init2, final2 = self.extract_initial_final(target)
+        habits = []
+        if init1 != init2:
+            habit = self.config.INITIAL_HABITS.get(frozenset((init1, init2)))
+            if habit is None:
+                return None
+            habits.append(habit)
+        if final1 != final2:
+            habit = self.config.FINAL_HABITS.get(frozenset((final1, final2)))
+            if habit is None:
+                return None
+            habits.append(habit)
+        return tuple(habits)
 
     def check_special_syllable_match(self, pinyin1, pinyin2, bidirectional=False):
         """

@@ -66,6 +66,36 @@ class ChinesePhoneticConfig:
         "lun": ["ren"], "leng": ["ren"],
     }
 
+    # 口音習慣：同一個人會整句都這樣唸，所以比對時每種習慣只計一次成本
+    INITIAL_HABITS = {
+        frozenset(("z", "zh")): "平翹舌",
+        frozenset(("c", "ch")): "平翹舌",
+        frozenset(("s", "sh")): "平翹舌",
+        frozenset(("n", "l")): "n/l",
+        frozenset(("r", "l")): "r/l",
+    }
+    FINAL_HABITS = {
+        frozenset(("in", "ing")): "前後鼻音",
+        frozenset(("en", "eng")): "前後鼻音",
+        frozenset(("an", "ang")): "前後鼻音",
+        frozenset(("ian", "iang")): "前後鼻音",
+        frozenset(("uan", "uang")): "前後鼻音",
+        frozenset(("ong", "eng")): "ong/eng",
+        frozenset(("uo", "o")): "uo/ou",
+        frozenset(("uo", "ou")): "uo/ou",
+        frozenset(("ue", "ie")): "ue/ie",
+    }
+    # f/h 互換會連韻母一起變，只能整音節列
+    SYLLABLE_HABITS = {
+        frozenset(("fa", "hua")): "f/h",
+        frozenset(("fei", "hui")): "f/h",
+        frozenset(("fan", "huan")): "f/h",
+        frozenset(("fang", "huang")): "f/h",
+        frozenset(("fen", "hun")): "f/h",
+        frozenset(("feng", "hong")): "f/h",
+        frozenset(("fu", "hu")): "f/h",
+    }
+
     # 黏著詞組映射 (Sticky Phrase Map)
     # 定義常見的 ASR 連讀、吞音或口語化錯誤
     # 範例: "不知道" 常被快速念成 "不道" 或 "幫道"
@@ -100,6 +130,13 @@ class ChinesePhoneticConfig:
     SKIP_PARTICLES = {
         "啦", "啊", "喔", "哦", "呢", "嘛", "呀", "欸", "誒", "咧", "耶", "嗯", "恩",
     }
+
+    @classmethod
+    def initial_bucket(cls, initial):
+        """分桶用的首聲母群組；r 與 l 會互混，必須落在同一桶才比得到"""
+        if initial == "r":
+            initial = "l"
+        return cls.FUZZY_INITIALS_MAP.get(initial) or initial or ""
 
     @classmethod
     def build_group_to_initials_map(cls):

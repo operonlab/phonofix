@@ -88,6 +88,29 @@ def test_chinese_still_repairs_mishearings(zh, text, expected):
     assert zh.correct(text) == expected
 
 
+@pytest.mark.parametrize(
+    "term, heard",
+    [
+        ("師生", "司僧"),  # 平翹舌，兩個字都偏
+        ("成長", "曾駔"),
+        ("政治中心", "贈自宗心"),
+        ("精英", "金因"),  # 前後鼻音
+        ("寧靜", "您進"),
+        ("師生", "司森"),  # 平翹舌加前後鼻音
+        ("程式設計", "岑四色計"),
+        ("能量", "棱亮"),  # n/l
+        ("熱門", "樂門"),  # r/l
+        ("柔軟", "樓卵"),
+        ("瑞芳", "瑞慌"),  # f/h
+        ("反覆", "緩戶"),
+    ],
+)
+def test_chinese_accent_shifts_every_syllable(term, heard):
+    """口音是整個詞照同一種規律偏，不能因為每個字都偏就當成別的詞"""
+    corrector = ChineseEngine().create_corrector([term])
+    assert corrector.correct(f"我說{heard}對吧") == f"我說{term}對吧"
+
+
 def test_chinese_counts_tone_and_syllable_together():
     """兩字詞容得下一個聲調或一個模糊音，兩種疊在一起就是別的詞"""
     zh = ChineseEngine().create_corrector(["牛奶"])

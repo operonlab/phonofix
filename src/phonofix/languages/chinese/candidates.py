@@ -140,7 +140,6 @@ def process_fuzzy_match_draft(
         if not is_pure_chinese(original_segment):
             return None
         syllable_error = calculate_syllable_error(
-            config=config,
             utils=utils,
             segment_syllables=segment_syllables or backend.get_pinyin_syllables(original_segment),
             segment_tones=backend.get_tones(original_segment),
@@ -206,7 +205,7 @@ def generate_fuzzy_candidate_drafts(
             # 先取首聲母群組做分桶（便宜 pruning）
             segment_initials = tuple(backend.get_initials(original_segment))
             first = segment_initials[0] if segment_initials else ""
-            group = config.FUZZY_INITIALS_MAP.get(first) or first or ""
+            group = config.initial_bucket(first)
 
             items = list(groups.get(group, []))
             if group == "":
