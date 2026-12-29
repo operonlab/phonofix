@@ -1,0 +1,218 @@
+{
+ "note": "zh pairs are hand-listed transliterations; katakana pairs are Whisper large-v3-turbo output of a synthetic Japanese voice",
+ "zh": {
+  "terms": [
+   "Haiku",
+   "Opus",
+   "Claude",
+   "Sonnet",
+   "Gemini",
+   "Redis",
+   "Docker",
+   "Python",
+   "Kafka",
+   "Codex",
+   "Celery",
+   "Anthropic",
+   "Terraform",
+   "Kubernetes",
+   "issues",
+   "tool",
+   "session",
+   "Vercel",
+   "Grafana",
+   "Notion"
+  ],
+  "pairs": [
+   {
+    "heard": "嗨酷",
+    "term": "Haiku"
+   },
+   {
+    "heard": "嗨苦",
+    "term": "Haiku"
+   },
+   {
+    "heard": "歐普斯",
+    "term": "Opus"
+   },
+   {
+    "heard": "克勞德",
+    "term": "Claude"
+   },
+   {
+    "heard": "桑內特",
+    "term": "Sonnet"
+   },
+   {
+    "heard": "傑米奈",
+    "term": "Gemini"
+   },
+   {
+    "heard": "瑞迪斯",
+    "term": "Redis"
+   },
+   {
+    "heard": "抖克",
+    "term": "Docker"
+   },
+   {
+    "heard": "派森",
+    "term": "Python"
+   },
+   {
+    "heard": "卡夫卡",
+    "term": "Kafka"
+   },
+   {
+    "heard": "扣得克斯",
+    "term": "Codex"
+   },
+   {
+    "heard": "塞勒瑞",
+    "term": "Celery"
+   },
+   {
+    "heard": "安索匹克",
+    "term": "Anthropic"
+   },
+   {
+    "heard": "衣袖",
+    "term": "issues"
+   },
+   {
+    "heard": "吐喔",
+    "term": "tool"
+   },
+   {
+    "heard": "諾迅",
+    "term": "Notion"
+   }
+  ]
+ },
+ "katakana": {
+  "terms": [
+   "Anthropic",
+   "Celery",
+   "Claude Code",
+   "Cloudflare",
+   "Codex",
+   "Elasticsearch",
+   "GitHub",
+   "Grafana",
+   "GraphQL",
+   "Haiku",
+   "Hugging Face",
+   "Kubernetes",
+   "LangChain",
+   "Nginx",
+   "Postgres",
+   "Prometheus",
+   "PyTorch",
+   "Redis",
+   "Sonnet",
+   "Supabase",
+   "Terraform",
+   "TypeScript",
+   "Typeless",
+   "Vercel"
+  ],
+  "pairs": [
+   {
+    "heard": "ポーストガーズ",
+    "term": "Postgres",
+    "text": "今日は、ポーストガーズを使います。"
+   },
+   {
+    "heard": "レディス",
+    "term": "Redis",
+    "text": "今日はレディスを使います。"
+   },
+   {
+    "heard": "ウグギングックス",
+    "term": "Nginx",
+    "text": "今日は、ウグギングックスを使います。"
+   },
+   {
+    "heard": "セラリー",
+    "term": "Celery",
+    "text": "今日はセラリーを使います。"
+   },
+   {
+    "heard": "エラスティックソーク",
+    "term": "Elasticsearch",
+    "text": "今日はエラスティックソークを使います。"
+   },
+   {
+    "heard": "グラフクル",
+    "term": "GraphQL",
+    "text": "今日はグラフクルを使います。"
+   },
+   {
+    "heard": "クラドフラー",
+    "term": "Cloudflare",
+    "text": "今日は、クラドフラーを使います。"
+   },
+   {
+    "heard": "ハギングフェイス",
+    "term": "Hugging Face",
+    "text": "今日はハギングフェイスを使います。"
+   },
+   {
+    "heard": "アンスロピック",
+    "term": "Anthropic",
+    "text": "今日はアンスロピックを使います。"
+   },
+   {
+    "heard": "クロットコード",
+    "term": "Claude Code",
+    "text": "今日は、クロットコードを使います。"
+   },
+   {
+    "heard": "ソナット",
+    "term": "Sonnet",
+    "text": "今日はソナットを使います。"
+   },
+   {
+    "heard": "タイプラス",
+    "term": "Typeless",
+    "text": "今日は、タイプラスを使います。"
+   },
+   {
+    "heard": "バーサル",
+    "term": "Vercel",
+    "text": "今日はバーサルを使います。"
+   },
+   {
+    "heard": "スーパーベイス",
+    "term": "Supabase",
+    "text": "今日はスーパーベイスを使います。"
+   },
+   {
+    "heard": "タラフォーム",
+    "term": "Terraform",
+    "text": "今日は、タラフォームを使います。"
+   },
+   {
+    "heard": "グラファナ",
+    "term": "Grafana",
+    "text": "今日はグラファナを使います。"
+   },
+   {
+    "heard": "プロマシーアス",
+    "term": "Prometheus",
+    "text": "今日はプロマシーアスを使います。"
+   },
+   {
+    "heard": "ラングチェイン",
+    "term": "LangChain",
+    "text": "今日はラングチェインを使います。"
+   },
+   {
+    "heard": "バイトウチ",
+    "term": "PyTorch",
+    "text": "今日は、バイトウチを使います。"
+   }
+  ]
+ }
+}

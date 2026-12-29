@@ -1,0 +1,19 @@
+[package]
+name = "phonofix"
+version = "0.1.0"
+edition = "2024"
+description = "Dictionary-based phonetic correction for Chinese and English transcripts"
+repository = "https://github.com/operonlab/phonofix"
+readme = "../../README.md"
+keywords = ["phonetics", "pinyin", "transcription", "correction"]
+categories = ["text-processing"]
+license = "MIT AND BSD-2-Clause AND Apache-2.0 AND NAIST-2003"
+include = ["src/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "build.rs", "data/**", "examples/**"]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+
+[features]
+default = ["wordlist"]
+wordlist = []
