@@ -19,7 +19,7 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let rows: Vec<Row> = serde_json::from_slice(&fs::read(path)?)?;
     let total = rows.len();
     let mut diff = 0;
-    let mut loaded = [false; 2];
+    let mut loaded = [false; 4];
     for (i, row) in rows.into_iter().enumerate() {
         let timer = Instant::now();
         let dict = phonofix::Dictionary::parse(row.terms)?;

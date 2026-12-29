@@ -18,4 +18,5 @@ jobs:
       - run: cargo +stable clippy -j 4 --workspace --all-targets --locked -- -D warnings
       - run: cargo +stable clippy -j 4 --workspace --all-targets --locked --no-default-features -- -D warnings
       - run: cargo +stable test -j 4 --workspace --release --locked
+      - run: cargo +stable test -j 4 --workspace --release --locked --no-default-features
       - run: cargo +stable run -j 4 --release --locked --example golden -- tests/golden/correct.json

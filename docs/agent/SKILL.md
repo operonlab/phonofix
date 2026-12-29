@@ -3,11 +3,11 @@ name: phonofix
 description: >-
   Repair names and terms that speech recognition or an LLM got wrong, using the
   phonofix CLI: compares by sound against a dictionary you supply (Chinese,
-  English, accents included), converts regional wording (視頻→影片), recovers
-  English written as Chinese characters or katakana (嗨酷→Haiku), and matches
-  numbered pinyin. Use for 逐字稿錯字、專有名詞聽錯、同音字修正、字幕校正、中國用語轉台灣用語、
-  fix ASR names, transcript terminology. Not general proofreading or grammar;
-  not transcription itself.
+  English, Japanese, Korean, accents included), converts regional wording (視頻→影片),
+  recovers English written as Chinese characters or katakana (嗨酷→Haiku), and
+  matches numbered pinyin. Use for 逐字稿錯字、專有名詞聽錯、同音字修正、字幕校正、
+  中國用語轉台灣用語、fix ASR names, transcript terminology. Not general
+  proofreading or grammar; not transcription itself.
 io:
   input:
     - mime: "text/plain"
@@ -36,6 +36,9 @@ dictionary, so the first job is always: which names and terms matter here?
    {
      "台北車站": [],
      "Nginx": ["engine x"],
+     "宮崎駿": {"reading": ["みやざきはやお"]},
+     "東京駅": {"lang": "ja"},
+     "오징어게임": [],
      "影片": {"convert": ["視頻"]},
      "程式": {"convert": ["程序"], "exclude_when": ["法律"]}
    }
@@ -59,7 +62,9 @@ dictionary, so the first job is always: which names and terms matter here?
 | You want | Use |
 |---|---|
 | Fix a misheard name, whatever way it was misheard | the term alone |
-| A brand whose spelling does not tell its sound (Nginx, Postgres), or an acronym heard as another | `aliases`: how it sounds or what was heard |
+| A brand whose spelling does not tell its sound (Nginx, Postgres), or an acronym heard as another | `aliases`: how it sounds or what was heard (acts as both literal and phonetic target) |
+| Spoken pronunciation of a Japanese or Korean term (hiragana/katakana for Japanese, Hangul for Korean) | `reading`: list of pronunciations; **almost always required for Japanese personal names** |
+| Force which language engine handles a term (`zh`, `en`, `ja`, `ko`) | `lang`: needed when auto-detection cannot tell (e.g. a kanji-only Japanese term without `reading`, or a Latin-script Korean brand) |
 | Swap one word for another, no sound involved: regional wording, short forms (北車→台北車站) | `convert` |
 | Only when some word is present / never when it is | `keywords` / `exclude_when` |
 
@@ -84,6 +89,35 @@ let `keywords` decide; the nearest keyword wins, and with none the text stays:
 `keywords` and `exclude_when` look at the whole input, not the sentence. Pass
 the text in paragraphs when one part should not affect another.
 
+### Japanese and Korean (`reading` and `lang`)
+
+- **Japanese personal names almost always need `reading`** (hiragana or katakana,
+  e.g. `"宮崎駿": {"reading": ["みやざきはやお"]}`, `"羽生結弦": {"reading": ["はにゅうゆづる"]}`).
+  Japanese kanji have multiple on'yomi/kun'yomi readings and IPADIC often picks
+  the wrong default reading for names.
+- **Regular Japanese words and variants** (e.g. `髙島屋`, `文藝春秋`, `御茶ノ水`,
+  `葬送のフリーレン`) can still be matched by sound without `reading`, though
+  adding `reading` makes both pronunciation and `--lang auto` routing explicit.
+- **Korean** applies standard Korean phonological rules automatically and
+  preserves trailing nominal particles. Add `reading` in Hangul when a term is
+  written in Latin script or non-phonetic spelling (e.g. `"BTS": {"reading": ["방탄소년단"]}`).
+  - **Internal spaces**: 4+ syllable terms match fuzzily across spaces
+    (`오징어 게임` → `오징어게임`); 2–3 syllable terms only match across spaces
+    when the letters without spaces are identical (`이 정재` → `이정재`, while
+    `이 정제` stays unchanged).
+  - **Latin letters & digits**: Mixed Hangul+alphanumeric words match by Korean
+    reading (`NC소프트` → `엔씨소프트`, `2정제` → `이정재`). Pure uppercase Latin
+    acronyms only match when their Korean letter-by-letter reading matches
+    exactly (`NC` → `엔씨`). Pure digits (`12`) are never replaced.
+  - **Punctuated aliases/conversions**: Literal `aliases` and `convert` entries
+    may include punctuation (e.g. `K-Bank`, `K.Bank`) and still match at eojeol
+    boundaries or before trailing particles.
+- **`--lang auto` routing order:** explicit `lang` field first; contains kana or
+  kana `reading` → `ja`; contains Hangul (or Hangul `reading`) → `ko`; remaining
+  Han characters → `zh`; everything else → `en`. Use `"lang": "ja"` for a
+  kanji-only Japanese term that has no `reading` (otherwise `auto` routes it to
+  `zh`).
+
 ## Options
 
 | Option | When |
@@ -91,7 +125,7 @@ the text in paragraphs when one part should not affect another.
 | `--cross-script` | English terms come back as Chinese characters or katakana. Off by default |
 | `--word-guard` | Short Chinese terms hit ordinary words (通識 hits 同時). Off by default |
 | `--exact` | Text a person wrote, or TTS pre-processing: literal aliases and conversions only |
-| `--lang zh` / `en` | One language only; the default `auto` handles both |
+| `--lang zh` / `en` / `ja` / `ko` | One language only; the default `auto` routes each term across all four languages |
 
 ## Pinyin
 
@@ -111,7 +145,6 @@ echo "我找 h94t/6c04 開會" | bopomofo-fix --json --pinyin
 - Matching by sound will sometimes hit a real word that sounds the same (Port
   and fort). Always review `changes`; do not overwrite a source file blindly.
 - `--protect` is case-sensitive.
-- Two-character Chinese terms and very short English ones are the riskiest.
-- Japanese and Korean terms are not supported by this CLI yet.
+- Two-character Chinese/Korean terms and very short English/Japanese ones are the riskiest.
 - Exit code is non-zero with a message on stderr when the dictionary cannot be
   read; the text is then not corrected.

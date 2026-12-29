@@ -168,6 +168,9 @@ fn licenses() {
         "NO WARRANTY",
         "Carnegie Mellon",
         "Apache License",
+        "Copyright (c) 2019 by the project authors.",
+        "UNICODE LICENSE V3",
+        "WHATWG",
     ] {
         assert!(s.contains(name), "{name}");
     }
@@ -185,7 +188,16 @@ fn packaged_notices_match_sources() {
     let printed = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
     assert!(printed.contains(&notices.replace("\r\n", "\n")));
     assert!(printed.contains(&include_str!("../../../LICENSE").replace("\r\n", "\n")));
-    for name in ["cmudict", "g2p_en", "ipadic", "jieba", "opencc", "pypinyin"] {
+    for name in [
+        "cmudict",
+        "g2p_en",
+        "ipadic",
+        "jieba",
+        "lindera",
+        "opencc",
+        "pypinyin",
+        "rust-deps",
+    ] {
         let body = std::fs::read_to_string(format!("../phonofix/data/{name}.LICENSE")).unwrap();
         assert_eq!(
             body,
@@ -234,4 +246,66 @@ fn workflow() {
                 .any(|s| s["run"].as_str().is_some_and(|cmd| cmd.contains(check)))
         );
     }
+}
+
+#[test]
+fn cli_ko_and_auto() {
+    check(
+        &[
+            "--lang",
+            "ko",
+            "--term",
+            "오징어게임",
+            "오징어 게임을 봤어요",
+        ],
+        "오징어게임을 봤어요",
+    );
+    check(
+        &[
+            "--lang",
+            "auto",
+            "--term",
+            "오징어게임",
+            "--term",
+            "Haiku",
+            "--cross-script",
+            "오징어 게임과 ハイク",
+        ],
+        "오징어게임과 Haiku",
+    );
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn cli_ja_and_auto() {
+    check(
+        &["--lang", "ja", "--term", "御茶ノ水", "お茶の水で降りる"],
+        "御茶ノ水で降りる",
+    );
+    check(
+        &["--lang", "ja", "--term", "東京駅", "東京には駅がある"],
+        "東京には駅がある",
+    );
+    let out = cli()
+        .args(["--lang", "ja", "--term", "御茶ノ水", "--json", "お茶の水へ"])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(v["text"], "御茶ノ水へ");
+    assert_eq!(v["changes"][0]["original"], "お茶の水");
+    assert_eq!(v["changes"][0]["start"], 0);
+    assert_eq!(v["changes"][0]["end"], "お茶の水".len());
+}
+
+#[cfg(not(feature = "ja"))]
+#[test]
+fn cli_ja_errors_without_feature() {
+    let out = cli()
+        .args(["--lang", "ja", "--term", "任天堂", "人点道"])
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8(out.stderr).unwrap();
+    assert!(err.contains("ja"), "{err}");
 }

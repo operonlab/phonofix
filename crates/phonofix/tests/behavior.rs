@@ -41,6 +41,13 @@ fn sticky_and_explicit_variants() {
 fn arbitrary_utf8_and_long_inputs() {
     let en = Corrector::new(Lang::En, json!(["Sonnet", "AI"])).unwrap();
     let zh = Corrector::new(Lang::Zh, json!({"台北車站":["北車"],"手機":[] })).unwrap();
+    let ko = Corrector::new(Lang::Ko, json!(["오징어게임", "엔씨소프트"])).unwrap();
+    #[cfg(feature = "ja")]
+    let ja = Corrector::new(
+        Lang::Ja,
+        json!({"任天堂":{"reading":["にんてんどう"]},"髙島屋":{"reading":["たかしまや"]}}),
+    )
+    .unwrap();
     let mut seed = 48291u32;
     let mut next = || {
         seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
@@ -70,8 +77,12 @@ fn arbitrary_utf8_and_long_inputs() {
         s.push_str("Sonic北車");
         inputs.push(s)
     }
+    #[cfg(feature = "ja")]
+    let engines = [&en, &zh, &ko, &ja];
+    #[cfg(not(feature = "ja"))]
+    let engines = [&en, &zh, &ko];
     for text in inputs {
-        for c in [&en, &zh] {
+        for c in engines {
             let r = c.correct_with_changes(&text, false).unwrap();
             let mut replay = text.clone();
             for ch in r.changes.iter().rev() {

@@ -8,7 +8,7 @@ This project follows Semantic Versioning (SemVer).
 
 ### Added
 
-- **A Rust edition in `crates/`**: library and `phonofix` CLI for Chinese and English, one executable without Python or espeak-ng. It gives the same corrections as the Python engine paired with its bundled English pronunciation data, and adds literal word conversion (`convert`), cross-script matching, a guard for ordinary Chinese words, and pinyin input. Not released yet.
+- **A Rust edition in `crates/`**: library and `phonofix` CLI for Chinese, English, Japanese and Korean, one executable without Python or espeak-ng. It gives the same Chinese and English corrections as the Python engine paired with its bundled English pronunciation data, and adds literal word conversion (`convert`), cross-script matching, a guard for ordinary Chinese words, and pinyin input. Not released yet.
 
 ### Changed
 

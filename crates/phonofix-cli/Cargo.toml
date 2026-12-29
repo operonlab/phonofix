@@ -2,7 +2,7 @@
 name = "phonofix-cli"
 version = "0.1.0"
 edition = "2024"
-description = "Command-line tool for phonetic correction of Chinese and English transcripts"
+description = "Command-line tool for phonetic correction of Chinese, English, Japanese, and Korean transcripts"
 repository = "https://github.com/operonlab/phonofix"
 readme = "../../README.md"
 keywords = ["phonetics", "pinyin", "transcription", "correction"]
@@ -22,5 +22,6 @@ serde_norway = "0.9"
 serde.workspace = true
 
 [features]
-default = ["wordlist"]
+default = ["wordlist", "ja"]
 wordlist = ["phonofix/wordlist"]
+ja = ["phonofix/ja"]
