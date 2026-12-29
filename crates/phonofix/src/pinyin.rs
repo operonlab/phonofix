@@ -36,6 +36,10 @@ fn decode(s: &str) -> (String, u8) {
     let mut tone = 5;
     let mut out = String::new();
     for c in s.chars() {
+        if c.is_ascii_alphabetic() {
+            out.push(c);
+            continue;
+        }
         let mut plain = c;
         for (base, marks) in [
             ('a', "āáǎà"),

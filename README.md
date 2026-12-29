@@ -82,6 +82,10 @@ Japanese and Korean terms go in the same file. Japanese names need their reading
 
 | Option | What it does |
 |---|---|
+| `--jobs N` | Use at most N workers (at least 1). Defaults to the available cores, up to 8 |
+| `--stream` | Read stdin one line at a time and flush each result immediately. Keywords only see that line. Use `--json` for one object per line |
+| `--out-dir DIR FILE…` | Correct files together and keep their names in DIR. With `--json`, append `.json` to each name |
+| `--force` | Replace existing batch outputs. Input files and duplicate names are always rejected |
 | `--json` | Print every change with its byte range and score |
 | `--cross-script` | Recover English heard as Chinese characters or katakana (嗨酷 → Haiku) |
 | `--word-guard` | Leave ordinary Chinese words alone |

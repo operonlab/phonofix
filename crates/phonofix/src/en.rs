@@ -393,16 +393,65 @@ impl Rows {
         self.cells[width * target.len() + sample.len()]
     }
 }
+#[derive(Default)]
+struct LowerBound {
+    minima: Vec<f64>,
+    /// Running totals of the last target, one more than its phonemes.
+    sums: Vec<f64>,
+}
+impl LowerBound {
+    fn start(&mut self, sample: &[char]) {
+        self.sums.clear();
+        self.sums.push(0.);
+        let costs = &*COSTS;
+        self.minima.clone_from(&costs.gaps);
+        for &x in sample {
+            let Some(row) = costs.substitutions.get(costs.id(x)) else {
+                // An uncached source could match any target more cheaply.
+                self.minima.fill(0.);
+                return;
+            };
+            for (best, &d) in self.minima.iter_mut().zip(row) {
+                *best = best.min(d);
+            }
+        }
+    }
+    /// Whether the cheapest possible alignment stays within `limit`. The first `shared`
+    /// codes are those of the previous call, so their running total is reused.
+    fn passes(&mut self, codes: &[usize], shared: usize, source_len: usize, limit: f64) -> bool {
+        self.sums.truncate(shared + 1);
+        // Every target needs a substitution or insertion. Surplus source phones
+        // also require deletions, even if the same source supplies several minima.
+        let surplus = source_len.saturating_sub(codes.len()) as f64 * 0.6;
+        let mut sum = self.sums[self.sums.len() - 1];
+        for &c in &codes[self.sums.len() - 1..] {
+            if sum + surplus > limit {
+                return false;
+            }
+            sum += self.minima.get(c).copied().unwrap_or(0.);
+            self.sums.push(sum);
+        }
+        sum + surplus <= limit
+    }
+}
+
 /// A term in a bucket: its place in the dictionary and how much of its start it shares
 /// with the entry before it.
 struct Entry<'a> {
     item: &'a Item,
     sound: &'a Sound,
+    codes: Vec<usize>,
     order: usize,
     shared: usize,
 }
 fn share_prefixes(entries: &mut [Entry]) {
-    entries.sort_by(|a, b| a.sound.ipa.cmp(&b.sound.ipa));
+    entries.sort_by(|a, b| {
+        a.sound
+            .ipa
+            .len()
+            .cmp(&b.sound.ipa.len())
+            .then_with(|| a.sound.ipa.cmp(&b.sound.ipa))
+    });
     for i in 1..entries.len() {
         entries[i].shared = entries[i - 1]
             .sound
@@ -421,6 +470,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
     }
     let mut groups: HashMap<usize, Bucket> = HashMap::new();
     let mut rows = Rows::default();
+    let mut bound = LowerBound::default();
     let mut max = 0;
     for (order, item) in items.iter().enumerate() {
         let super::Sound::En(t) = &item.sound else {
@@ -440,6 +490,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
             let entry = || Entry {
                 item,
                 sound: t,
+                codes: t.ipa.iter().map(|&c| COSTS.id(c)).collect(),
                 order,
                 shared: 0,
             };
@@ -503,8 +554,28 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
                 };
                 rows.start(&sample.ipa);
                 let mut shared = 0;
+                let n = sample.ipa.len();
+                // Spelled matches can bypass the edit-distance gate entirely.
+                let candidates = if sample.spelled {
+                    candidates.as_slice()
+                } else {
+                    let lo = candidates.partition_point(|t| {
+                        n.saturating_sub(t.sound.ipa.len()) as f64 * 0.6 > 0.25 * n as f64 + 1e-10
+                    });
+                    let hi = candidates.partition_point(|t| {
+                        let m = t.sound.ipa.len();
+                        m.saturating_sub(n) as f64 * 0.6 <= 0.25 * m as f64 + 1e-10
+                    });
+                    &candidates[lo..hi]
+                };
+                bound.start(&sample.ipa);
                 for t in candidates {
                     shared = t.shared.min(shared);
+                    // Cheapest test first: most terms cannot be close, whatever the other rules say.
+                    let widest = 0.25 * n.max(t.codes.len()) as f64 + 1e-9;
+                    if !sample.spelled && !bound.passes(&t.codes, t.shared, n, widest) {
+                        continue;
+                    }
                     let error = match sample.gate(t.sound) {
                         Gate::Reject => continue,
                         Gate::Same => 0.,
@@ -622,6 +693,66 @@ mod tests {
                     last = Some(target);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn filtered_windows_match_independent_distances() {
+        let mut seed = 913u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize
+        };
+        let mut engine =
+            crate::Corrector::new(crate::Lang::En, serde_json::json!(["test"])).unwrap();
+        let alphabet = ['t', 'd', 'æ', 'ə', 's', 'p', 'ʒ', 'ᵻ', '中'];
+        for raw in ["test", "developer", "international", "computer"] {
+            let sample = Sound::new(raw).unwrap();
+            let mut expected = Vec::new();
+            engine.items.clear();
+            engine.dict.0.clear();
+            for id in 0..400 {
+                let mut ipa = sample.ipa.clone();
+                for _ in 0..next() % 9 {
+                    let i = next() % ipa.len();
+                    let c = alphabet[next() % alphabet.len()];
+                    match next() % 3 {
+                        0 => ipa.insert(i, c),
+                        1 if ipa.len() > 1 => {
+                            ipa.remove(i);
+                        }
+                        _ => ipa[i] = c,
+                    }
+                }
+                let target = Sound {
+                    ipa,
+                    count: 1,
+                    group: sample.group,
+                    ..Sound::default()
+                };
+                if let Gate::Compare { tolerance, max } = sample.gate(&target) {
+                    let score = weighted(&sample.ipa, &target.ipa) / max;
+                    if score <= tolerance {
+                        expected.push((id.to_string(), score));
+                    }
+                }
+                engine.dict.0.push((id.to_string(), Config::default()));
+                engine.items.push(Item {
+                    id,
+                    explicit: false,
+                    alias: id.to_string(),
+                    len: raw.len(),
+                    sound: crate::Sound::En(target),
+                });
+            }
+            let mut scan = Scan::new_raw(&engine, raw, raw);
+            fuzzy(&mut scan, &engine.items, &words(raw)).unwrap();
+            let got: Vec<_> = scan
+                .changes
+                .into_iter()
+                .map(|c| (c.alias, c.score))
+                .collect();
+            assert_eq!(got, expected);
         }
     }
 }

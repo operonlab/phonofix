@@ -122,6 +122,8 @@ the text in paragraphs when one part should not affect another.
 
 | Option | When |
 |---|---|
+| `--stream` | Use for live captions when keywords only need the current line. |
+| `--out-dir DIR FILE…` | Use for several transcripts that share a dictionary and need separate outputs. |
 | `--cross-script` | English terms come back as Chinese characters or katakana. Off by default |
 | `--word-guard` | Short Chinese terms hit ordinary words (通識 hits 同時). Off by default |
 | `--exact` | Text a person wrote, or TTS pre-processing: literal aliases and conversions only |

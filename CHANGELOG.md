@@ -8,6 +8,9 @@ This project follows Semantic Versioning (SemVer).
 
 ### CLI
 
+- `correct --stream` returns each line immediately, with keywords scoped to that line. Add `--json` for one object per line.
+- `correct --out-dir DIR FILE…` saves corrected copies together. Use `--force` to replace previous outputs.
+- `correct --jobs N` limits parallel work on long transcripts and batches. The default is the number of available cores, up to eight.
 - Large dictionaries of terms that sound almost alike are much faster on long text. With 1,000 such terms on about 100,000 characters: Japanese 38 s to 8 s in the worst case and 9.4 s to 0.9 s on ordinary sentences, English phrases with a common first word 13.8 s to 2 s. Corrections are unchanged.
 - Fixed: when two Japanese terms sounded equally close (佐藤一郎, 佐藤市郎), the same input could give a different one on each run. The term listed first in the dictionary now wins.
 

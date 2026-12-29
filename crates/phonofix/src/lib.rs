@@ -20,6 +20,7 @@ mod gru;
 mod ja;
 mod ko;
 mod pinyin;
+mod tree;
 mod words;
 mod zh;
 pub use g2p::to_ipa;
@@ -320,6 +321,14 @@ impl Corrector {
     /// Build engines for all languages present in the dictionary. Only languages
     /// with at least one assigned entry are instantiated.
     pub fn auto_all(dict: Dictionary, protect: &[String]) -> Result<Vec<Self>> {
+        Self::auto_all_with_jobs(dict, protect, 1)
+    }
+    /// Prepare independent language dictionaries with at most `jobs` workers.
+    pub fn auto_all_with_jobs(
+        dict: Dictionary,
+        protect: &[String],
+        jobs: usize,
+    ) -> Result<Vec<Self>> {
         let mut en_entries = Vec::new();
         let mut zh_entries = Vec::new();
         let mut ja_entries = Vec::new();
@@ -337,112 +346,94 @@ impl Corrector {
             .iter()
             .any(|(_, c)| c.aliases.iter().any(|a| a.contains(pinyin::han)));
 
-        let mut engines = Vec::new();
-        if !en_entries.is_empty() || !zh_entries.is_empty() {
-            let need_en = !en_entries.is_empty();
-            let need_zh = !zh_entries.is_empty() || en_routes_han;
-            let mut en = if need_en {
-                Some(Self::from_dict(Lang::En, Dictionary(en_entries), protect)?)
-            } else {
-                None
-            };
-            let mut zh = if need_zh {
-                let mut z = Self::from_dict(Lang::Zh, Dictionary(zh_entries), protect)?;
-                z.native_terms = Some(z.dict.0.len());
-                for item in &mut z.items {
-                    if item.explicit && item.alias.is_ascii() {
-                        item.sound = Sound::AsciiLiteral;
-                    }
+        let groups = [
+            (Lang::En, en_entries),
+            (Lang::Zh, zh_entries),
+            (Lang::Ja, ja_entries),
+            (Lang::Ko, ko_entries),
+        ]
+        .into_iter()
+        .filter(|(lang, entries)| !entries.is_empty() || (*lang == Lang::Zh && en_routes_han))
+        .map(|(lang, entries)| (lang, Dictionary(entries)))
+        .collect();
+        let mut engines = tree::prepare(groups, protect, jobs)?;
+        let mut engines_by_lang = engines.iter_mut().peekable();
+        let en = engines_by_lang.next_if(|e| e.lang == Lang::En);
+        let mut zh = engines_by_lang.next_if(|e| e.lang == Lang::Zh);
+        if let Some(z) = zh.as_mut() {
+            z.native_terms = Some(z.dict.0.len());
+            for item in &mut z.items {
+                if item.explicit && item.alias.is_ascii() {
+                    item.sound = Sound::AsciiLiteral;
                 }
-                Some(z)
-            } else {
-                None
-            };
-            if let Some(en_eng) = en.as_mut() {
-                if en_eng.fold_map.is_some() {
-                    for term in &all_terms {
-                        if !en_eng.protected.contains(term) {
-                            en_eng.protected.push(term.clone());
-                        }
-                    }
-                    en_eng.protected_by_len = build_protected_by_len(&en_eng.protected, Lang::En);
-                }
-                let mut ids = HashMap::new();
-                let mut keep = Vec::new();
-                for mut item in std::mem::take(&mut en_eng.items) {
-                    if item.explicit
-                        && item
-                            .alias
-                            .contains(|c| cross::katakana(c) || ('ぁ'..='ゖ').contains(&c))
-                    {
-                        item.sound = Sound::KanaLiteral;
-                        keep.push(item);
-                        continue;
-                    }
-                    if !item.explicit || !item.alias.contains(pinyin::han) {
-                        keep.push(item);
-                        continue;
-                    }
-                    if let Some(zh_eng) = zh.as_mut() {
-                        item.id = *ids.entry(item.id).or_insert_with(|| {
-                            let id = zh_eng.dict.0.len();
-                            let entry = en_eng.dict.0[item.id].clone();
-                            if !entry.1.convert.is_empty() {
-                                zh_eng.fold_map = en_eng.fold_map;
-                            }
-                            zh_eng.dict.0.push(entry);
-                            id
-                        });
-                        item.sound = Sound::Zh(zh::Sound::new(&item.alias)?);
-                        zh_eng.items.push(item);
-                    }
-                }
-                en_eng.items = keep;
-            }
-            if let Some(zh_eng) = zh.as_mut() {
-                if zh_eng.fold_map.is_some() {
-                    for term in &all_terms {
-                        if !zh_eng.protected.contains(term) {
-                            zh_eng.protected.push(term.clone());
-                        }
-                    }
-                    zh_eng.protected_by_len = build_protected_by_len(&zh_eng.protected, Lang::Zh);
-                }
-                zh_eng.items.sort_by_key(|i| Reverse(i.len));
-            }
-            if let Some(en_eng) = en {
-                engines.push(en_eng);
-            }
-            if let Some(zh_eng) = zh {
-                engines.push(zh_eng);
             }
         }
-        if !ja_entries.is_empty() {
-            engines.push(Self::from_dict(Lang::Ja, Dictionary(ja_entries), protect)?);
+        if let Some(en_eng) = en {
+            if en_eng.fold_map.is_some() {
+                for term in &all_terms {
+                    if !en_eng.protected.contains(term) {
+                        en_eng.protected.push(term.clone());
+                    }
+                }
+                en_eng.protected_by_len = build_protected_by_len(&en_eng.protected, Lang::En);
+            }
+            let mut ids = HashMap::new();
+            let mut keep = Vec::new();
+            for mut item in std::mem::take(&mut en_eng.items) {
+                if item.explicit
+                    && item
+                        .alias
+                        .contains(|c| cross::katakana(c) || ('ぁ'..='ゖ').contains(&c))
+                {
+                    item.sound = Sound::KanaLiteral;
+                    keep.push(item);
+                    continue;
+                }
+                if !item.explicit || !item.alias.contains(pinyin::han) {
+                    keep.push(item);
+                    continue;
+                }
+                if let Some(zh_eng) = zh.as_mut() {
+                    item.id = *ids.entry(item.id).or_insert_with(|| {
+                        let id = zh_eng.dict.0.len();
+                        let entry = en_eng.dict.0[item.id].clone();
+                        if !entry.1.convert.is_empty() {
+                            zh_eng.fold_map = en_eng.fold_map;
+                        }
+                        zh_eng.dict.0.push(entry);
+                        id
+                    });
+                    item.sound = Sound::Zh(zh::Sound::new(&item.alias)?);
+                    zh_eng.items.push(item);
+                }
+            }
+            en_eng.items = keep;
         }
-        if !ko_entries.is_empty() {
-            engines.push(Self::from_dict(Lang::Ko, Dictionary(ko_entries), protect)?);
+        if let Some(zh_eng) = zh.as_mut() {
+            if zh_eng.fold_map.is_some() {
+                for term in &all_terms {
+                    if !zh_eng.protected.contains(term) {
+                        zh_eng.protected.push(term.clone());
+                    }
+                }
+                zh_eng.protected_by_len = build_protected_by_len(&zh_eng.protected, Lang::Zh);
+            }
+            zh_eng.items.sort_by_key(|i| Reverse(i.len));
         }
         Ok(engines)
     }
     /// Resolve overlapping candidates from any set of engines on the original input.
     pub fn correct_all(engines: &[Self], text: &str, exact: bool) -> Result<Correction> {
-        let Some((first, rest)) = engines.split_first() else {
-            return Ok(Correction {
-                text: text.to_owned(),
-                changes: vec![],
-            });
-        };
-        let mut combined = first.scan(text, text, exact)?;
-        for engine in rest {
-            let next = engine.scan(text, text, exact)?;
-            for (x, y) in combined.busy.iter_mut().zip(next.busy) {
-                *x |= y;
-            }
-            combined.conversions.extend(next.conversions);
-            combined.changes.extend(next.changes);
-        }
-        Ok(combined.finish())
+        Self::correct_all_with_jobs(engines, text, exact, 1)
+    }
+    /// Correct one document with at most `jobs` workers. Zero selects one worker.
+    pub fn correct_all_with_jobs(
+        engines: &[Self],
+        text: &str,
+        exact: bool,
+        jobs: usize,
+    ) -> Result<Correction> {
+        tree::sequence(engines, text, exact, jobs)
     }
     /// Build both auto engines. Move explicit Han aliases after expansion so
     /// the variant cap applies once and the English headword stays English.
@@ -507,12 +498,17 @@ impl Corrector {
     }
     /// Scores candidates against the supplied context, using scalar positions in text.
     pub fn correct_in_context(&self, text: &str, context: &str, exact: bool) -> Result<Correction> {
-        Ok(self.scan(text, context, exact)?.finish())
+        let ctx = boundaries(context);
+        let context = Context::new(self, context, &ctx);
+        Ok(self.scan(text, &context, 0, exact)?.finish())
     }
     /// Resolve overlapping candidates from both languages on the original input.
     pub fn correct_joint(&self, other: &Self, text: &str, exact: bool) -> Result<Correction> {
-        let mut a = self.scan(text, text, exact)?;
-        let b = other.scan(text, text, exact)?;
+        let ctx = boundaries(text);
+        let left = Context::new(self, text, &ctx);
+        let right = Context::new(other, text, &ctx);
+        let mut a = self.scan(text, &left, 0, exact)?;
+        let b = other.scan(text, &right, 0, exact)?;
         for (x, y) in a.busy.iter_mut().zip(b.busy) {
             *x |= y
         }
@@ -520,21 +516,19 @@ impl Corrector {
         a.changes.extend(b.changes);
         Ok(a.finish())
     }
-    fn scan<'a>(&'a self, text: &'a str, context: &'a str, exact: bool) -> Result<Scan<'a>> {
+    fn scan<'a>(
+        &'a self,
+        text: &'a str,
+        context: &'a Context<'a>,
+        offset: usize,
+        exact: bool,
+    ) -> Result<Scan<'a>> {
         if matches!(self.lang, Lang::Ja | Lang::Ko) {
-            return self.scan_ja_ko(text, context, exact);
+            return self.scan_ja_ko(text, context, offset, exact);
         }
-        let mut scan = Scan::new(self, text, context);
-        if (!exact
-            && ((self.lang == Lang::Zh && self.options.word_guard)
-                || (self.lang == Lang::En
-                    && self.options.cross_script
-                    && text.contains(pinyin::han))))
-            || self
-                .native()
-                .iter()
-                .any(|(_, c)| c.convert.iter().any(|s| s.contains(pinyin::han)))
-        {
+        let mut scan = Scan::new_raw(self, text, context, offset);
+        mark_protected(text, &scan.b, &self.protected_by_len, &mut scan.busy);
+        if self.needs_tokens(text, exact) {
             scan.tokens = words::segment(text)?;
         }
         words::convert(&mut scan)?;
@@ -545,22 +539,29 @@ impl Corrector {
         };
         let edges = en::edges(&words);
         let mut hits = vec![];
+        // Auto routing can move aliases and reorder both dictionaries after construction.
+        let mut aliases = ExactTable::default();
         for item in &self.items {
             if item.alias == self.dict.0[item.id].0 || !scan.allowed[item.id] {
                 continue;
             }
             let ignore_case = matches!(item.sound, Sound::AsciiLiteral)
                 || (self.lang == Lang::En && item.explicit && item.alias.is_ascii());
-            for (start, &byte) in scan.b.iter().enumerate() {
-                let matches = if ignore_case {
-                    text.as_bytes()[byte..]
-                        .get(..item.len)
-                        .is_some_and(|s| s.eq_ignore_ascii_case(item.alias.as_bytes()))
-                } else {
-                    text[byte..].starts_with(&item.alias)
-                };
-                if matches {
-                    hits.push((start + item.len, Reverse(item.len), item));
+            aliases.insert(item.alias.to_ascii_lowercase(), (item, ignore_case));
+        }
+        if !aliases.is_empty() {
+            // ASCII folding preserves byte offsets and keeps ties in the same dictionary-order list.
+            let lower = text.to_ascii_lowercase();
+            for (len, map) in aliases.by_len {
+                for (start, bounds) in scan.b.windows(len + 1).enumerate() {
+                    let span = bounds[0]..bounds[len];
+                    if let Some(entries) = map.get(&lower[span.clone()]) {
+                        for &(item, ignore_case) in entries {
+                            if ignore_case || text[span.clone()] == item.alias {
+                                hits.push((start + len, Reverse(len), item));
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -612,8 +613,14 @@ impl Corrector {
         Ok(scan)
     }
 
-    fn scan_ja_ko<'a>(&'a self, text: &'a str, context: &'a str, exact: bool) -> Result<Scan<'a>> {
-        let mut scan = Scan::new_raw(self, text, context);
+    fn scan_ja_ko<'a>(
+        &'a self,
+        text: &'a str,
+        context: &'a Context<'a>,
+        offset: usize,
+        exact: bool,
+    ) -> Result<Scan<'a>> {
+        let mut scan = Scan::new_raw(self, text, context, offset);
         let (norm_text, orig_byte_map) = match self.lang {
             Lang::Ja => ja::normalize_with_map(text),
             Lang::Ko => ko::normalize_with_map(text),
@@ -803,17 +810,23 @@ struct Scan<'a> {
     text: &'a str,
     context: &'a str,
     b: Vec<usize>,
-    ctx: Vec<usize>,
+    ctx: &'a [usize],
+    offset: usize,
     tokens: Vec<words::Token>,
     conversions: Vec<Change>,
     busy: Vec<bool>,
     folded_busy: Vec<bool>,
-    allowed: Vec<bool>,
+    allowed: std::sync::Arc<[bool]>,
     best: HashMap<(usize, usize, usize), usize>,
     changes: Vec<Change>,
 }
-impl<'a> Scan<'a> {
-    fn new_raw(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
+struct Context<'a> {
+    text: &'a str,
+    b: &'a [usize],
+    allowed: std::sync::Arc<[bool]>,
+}
+impl<'a> Context<'a> {
+    fn new(engine: &Corrector, context: &'a str, b: &'a [usize]) -> Self {
         let norm_ctx;
         let ctx_for_allowed = match engine.lang {
             Lang::Ja => {
@@ -842,32 +855,43 @@ impl<'a> Scan<'a> {
                 })
             })
             .collect();
+        Self {
+            text: context,
+            b,
+            allowed,
+        }
+    }
+}
+impl<'a> Scan<'a> {
+    fn new_raw(
+        engine: &'a Corrector,
+        text: &'a str,
+        context: &'a Context<'a>,
+        offset: usize,
+    ) -> Self {
         let b = boundaries(text);
         let busy = vec![false; b.len().saturating_sub(1)];
         Self {
             engine,
             text,
-            context,
+            context: context.text,
             b,
-            ctx: boundaries(context),
+            ctx: context.b,
+            offset,
             tokens: vec![],
             conversions: vec![],
             busy,
             folded_busy: vec![],
-            allowed,
+            allowed: context.allowed.clone(),
             best: HashMap::new(),
             changes: vec![],
         }
-    }
-    fn new(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
-        let mut scan = Self::new_raw(engine, text, context);
-        mark_protected(text, &scan.b, &engine.protected_by_len, &mut scan.busy);
-        scan
     }
     fn bonus(&self, c: &Config, start: usize, end: usize) -> f64 {
         if c.keywords.is_empty() {
             return 0.0;
         }
+        let (start, end) = (start + self.offset, end + self.offset);
         let w = match self.engine.lang {
             Lang::En => 50,
             Lang::Zh => 10,

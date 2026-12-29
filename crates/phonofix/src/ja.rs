@@ -1789,219 +1789,199 @@ mod imp {
         }
     }
 
-    struct TrieNode {
-        mora: Option<Mora>,
-        children: Vec<usize>,
-        min_len: usize,
-        max_len: usize,
-        min_core: usize,
-        max_core: usize,
-        max_base_tol: f64,
-        entries: Vec<(usize, usize, usize)>, // (item_idx, target_len, target_core)
+    struct Reading {
+        offset: usize,
+        len: usize,
+        shared: usize,
+        core: usize,
+        item: usize,
+        term: usize,
     }
 
-    impl TrieNode {
-        fn new(mora: Option<Mora>) -> Self {
-            Self {
-                mora,
-                children: Vec::new(),
-                min_len: usize::MAX,
-                max_len: 0,
-                min_core: usize::MAX,
-                max_core: 0,
-                max_base_tol: 0.0,
-                entries: Vec::new(),
-            }
-        }
-    }
-
-    /// Prefix-sharing Mora Trie with length/core/DP lower-bound pruning.
-    /// Produces mathematically identical results to brute-force comparison while
-    /// sharing DP prefixes across all targets and pruning whole subtrees early.
     pub struct Index {
-        nodes: Vec<TrieNode>,
-        pub max_morae: usize,
+        morae: Vec<Mora>,
+        ids: Vec<u32>,
+        readings: Vec<Reading>,
+        max_morae: usize,
+    }
+
+    #[derive(Clone, Copy)]
+    struct Window {
+        len: usize,
+        end_pos: usize,
+        tok_j: usize,
+        prev_end: Option<usize>,
+    }
+
+    #[derive(Clone, Copy)]
+    struct SpanCand {
+        window: Window,
+        item_idx: usize,
+        err: f64,
+        alternate: bool,
+    }
+
+    #[derive(Default)]
+    struct Pass {
+        costs: HashMap<(Mora, bool), Vec<f64>>,
+        subs: Vec<f64>,
+        low: Vec<f64>,
+        del: Vec<f64>,
+        core: Vec<usize>,
+        rows: Vec<f64>,
     }
 
     impl Index {
         pub fn build(items: &[Item]) -> Self {
-            let mut nodes = vec![TrieNode::new(None)];
-            let mut max_morae = 0usize;
-
-            for (item_idx, item) in items.iter().enumerate() {
+            let mut morae = Vec::new();
+            let mut numbers = HashMap::new();
+            let mut prefixes = HashMap::new();
+            let mut paths = Vec::new();
+            for (idx, item) in items.iter().enumerate() {
                 let crate::Sound::Ja(sound) = &item.sound else {
                     continue;
                 };
-                for target in &sound.targets {
-                    if target.len() < 3 {
-                        continue;
-                    }
-                    let tlen = target.len();
-                    let tcore = core_len_morae(target);
-                    let tol = base_tolerance(tlen);
-                    max_morae = max_morae.max(tlen);
-
-                    let mut cur = 0usize;
-                    let mut path = Vec::with_capacity(tlen + 1);
-                    path.push(cur);
+                for target in sound.targets.iter().filter(|t| t.len() >= 3) {
+                    // First-seen sibling order preserves the original DFS tie break for aliases.
+                    let mut prefix = 0;
+                    let mut key = Vec::with_capacity(target.len());
                     for &m in target {
-                        let next = nodes[cur]
-                            .children
-                            .iter()
-                            .copied()
-                            .find(|&c| nodes[c].mora == Some(m));
-                        cur = match next {
-                            Some(id) => id,
-                            None => {
-                                let id = nodes.len();
-                                nodes.push(TrieNode::new(Some(m)));
-                                nodes[cur].children.push(id);
-                                id
-                            }
-                        };
-                        path.push(cur);
+                        numbers.entry(m).or_insert_with(|| {
+                            morae.push(m);
+                            // Other is a Unicode scalar, so the alphabet fits in u32.
+                            (morae.len() - 1) as u32
+                        });
+                        let next = prefixes.len() + 1;
+                        prefix = *prefixes.entry((prefix, m)).or_insert(next);
+                        key.push(prefix);
                     }
-                    nodes[cur].entries.push((item_idx, tlen, tcore));
-                    for nid in path {
-                        let n = &mut nodes[nid];
-                        n.min_len = n.min_len.min(tlen);
-                        n.max_len = n.max_len.max(tlen);
-                        n.min_core = n.min_core.min(tcore);
-                        n.max_core = n.max_core.max(tcore);
-                        n.max_base_tol = n.max_base_tol.max(tol);
-                    }
+                    paths.push((key, idx, target));
                 }
             }
-
-            Self { nodes, max_morae }
-        }
-
-        fn search(
-            &self,
-            sample: &[SampleMora],
-            tol_scale: f64,
-            allowed: &[bool],
-            items: &[Item],
-            dp_stack: &mut Vec<Vec<f64>>,
-            out: &mut Vec<(usize, f64)>,
-        ) {
-            if self.max_morae == 0 || sample.len() < 3 {
-                return;
+            paths.sort_by(|a, b| a.0.cmp(&b.0));
+            let mut ids = Vec::new();
+            let mut readings = Vec::with_capacity(paths.len());
+            let mut previous: &[Mora] = &[];
+            let mut max_morae = 0;
+            for (_, item, target) in paths {
+                let shared = previous
+                    .iter()
+                    .zip(target)
+                    .take_while(|(a, b)| a == b)
+                    .count();
+                readings.push(Reading {
+                    offset: ids.len(),
+                    len: target.len(),
+                    shared,
+                    core: core_len_morae(target),
+                    item,
+                    term: items[item].id,
+                });
+                ids.extend(target.iter().map(|m| numbers[m]));
+                previous = target;
+                max_morae = max_morae.max(target.len());
             }
-            let slen = sample.len();
-            let sc = core_len_sample(sample);
-            if dp_stack.is_empty() {
-                dp_stack.push(Vec::new());
-            }
-            let row0 = &mut dp_stack[0];
-            row0.resize(slen + 1, 0.0);
-            row0[0] = 0.0;
-            for (j, &s) in sample.iter().enumerate() {
-                row0[j + 1] = row0[j] + sample_del_cost(s);
-            }
-            let root = &self.nodes[0];
-            for &child in &root.children {
-                self.dfs(
-                    child, 1, sample, slen, sc, tol_scale, allowed, items, dp_stack, out,
-                );
+            Self {
+                morae,
+                ids,
+                readings,
+                max_morae,
             }
         }
 
-        #[allow(clippy::too_many_arguments)]
-        fn dfs(
+        fn search_windows(
             &self,
-            node_id: usize,
-            depth: usize,
             sample: &[SampleMora],
-            slen: usize,
-            sc: usize,
-            tol_scale: f64,
+            windows: &[Window],
+            scale: f64,
             allowed: &[bool],
-            items: &[Item],
-            dp_stack: &mut Vec<Vec<f64>>,
-            out: &mut Vec<(usize, f64)>,
+            pass: &mut Pass,
+            out: &mut Vec<(usize, SpanCand)>,
         ) {
-            let node = &self.nodes[node_id];
-            let sub_tol = if tol_scale < 1.0 {
-                (node.max_base_tol * tol_scale).min(0.10)
-            } else {
-                node.max_base_tol
-            };
-            let sub_limit = sub_tol * slen.max(node.max_len) as f64 + 1e-9;
-
-            // Exact length-range lower-bound pruning.
-            let min_len_diff = if slen < node.min_len {
-                node.min_len - slen
-            } else {
-                slen.saturating_sub(node.max_len)
-            };
-            if min_len_diff as f64 * 0.20 > sub_limit {
-                return;
-            }
-            // Exact core-length lower-bound pruning.
-            let min_core_diff = if sc < node.min_core {
-                node.min_core - sc
-            } else {
-                sc.saturating_sub(node.max_core)
-            };
-            if min_core_diff > 2 || (min_core_diff == 2 && 8 > node.max_core) {
-                return;
-            }
-
-            let Some(tm) = node.mora else {
-                return;
-            };
-            if dp_stack.len() <= depth {
-                dp_stack.push(vec![0.0; slen + 1]);
-            }
-            let (left_slice, right_slice) = dp_stack.split_at_mut(depth);
-            let prev_row = &left_slice[depth - 1];
-            let cur_row = &mut right_slice[0];
-            cur_row.resize(slen + 1, 0.0);
-
-            let gt = gap_cost(tm);
-            cur_row[0] = prev_row[0] + gt;
-            let mut least = cur_row[0];
-            for (j, &s) in sample.iter().enumerate() {
-                let d = (prev_row[j] + sample_sub_cost(s, tm))
-                    .min(prev_row[j + 1] + gt)
-                    .min(cur_row[j] + sample_del_cost(s));
-                cur_row[j + 1] = d;
-                least = least.min(d);
-            }
-            if least > sub_limit {
-                return;
-            }
-
-            if !node.entries.is_empty() {
-                let dist = cur_row[slen];
-                for &(item_idx, tlen, tcore) in &node.entries {
-                    let item = &items[item_idx];
-                    if !allowed[item.id] || !core_compatible(sc, tcore) {
-                        continue;
-                    }
-                    let tol = eff_tolerance(tlen, tol_scale);
-                    let max_len = slen.max(tlen);
-                    let limit = tol * max_len as f64 + 1e-9;
-                    if dist <= limit {
-                        out.push((item_idx, dist / max_len as f64));
-                    }
+            let Some(last) = windows.last() else { return };
+            let n = last.len;
+            let width = n + 1;
+            pass.rows.resize(width, 0.0);
+            pass.subs.resize(self.morae.len() * n, 0.0);
+            pass.low.clear();
+            pass.low.extend(self.morae.iter().copied().map(gap_cost));
+            pass.del.clear();
+            pass.core.clear();
+            pass.core.push(0);
+            for (j, &s) in sample[..n].iter().enumerate() {
+                pass.del.push(sample_del_cost(s));
+                pass.rows[j + 1] = pass.rows[j] + pass.del[j];
+                pass.core
+                    .push(pass.core[j] + core_len_sample(&sample[j..=j]));
+                // Bound the cache even for inputs with many distinct non-kana characters.
+                if pass.costs.len() >= 512 {
+                    pass.costs.clear();
+                }
+                let costs = pass
+                    .costs
+                    .entry((s.mora, s.from_particle))
+                    .or_insert_with(|| self.morae.iter().map(|&m| sample_sub_cost(s, m)).collect());
+                for (id, &cost) in costs.iter().enumerate() {
+                    pass.subs[id * n + j] = cost;
+                    pass.low[id] = pass.low[id].min(cost);
                 }
             }
 
-            for &child in &node.children {
-                self.dfs(
-                    child,
-                    depth + 1,
-                    sample,
-                    slen,
-                    sc,
-                    tol_scale,
-                    allowed,
-                    items,
-                    dp_stack,
-                    out,
-                );
+            let mut done = 0;
+            for r in &self.readings {
+                // Skipped readings can shorten the prefix shared with the last computed row.
+                done = done.min(r.shared);
+                let ids = &self.ids[r.offset..r.offset + r.len];
+                let tol = eff_tolerance(r.len, scale);
+                let limit = tol * n.max(r.len) as f64 + 2e-9;
+                // Each target mora must pay at least its cheapest gap or substitution.
+                let bound: f64 = ids.iter().map(|&id| pass.low[id as usize]).sum();
+                if bound > limit || !allowed[r.term] {
+                    continue;
+                }
+                for &id in &ids[done..] {
+                    let id = id as usize;
+                    let gap = gap_cost(self.morae[id]);
+                    let subs = &pass.subs[id * n..][..n];
+                    let del = &pass.del[..n];
+                    if pass.rows.len() < (done + 2) * width {
+                        pass.rows.resize((done + 2) * width, 0.0);
+                    }
+                    let (prev, rest) = pass.rows[done * width..].split_at_mut(width);
+                    let row = &mut rest[..width];
+                    let mut left = prev[0] + gap;
+                    row[0] = left;
+                    let mut least = left;
+                    for j in 0..n {
+                        left = (prev[j] + subs[j])
+                            .min(prev[j + 1] + gap)
+                            .min(left + del[j]);
+                        row[j + 1] = left;
+                        least = least.min(left);
+                    }
+                    done += 1;
+                    if least > limit {
+                        break;
+                    }
+                }
+                if done < r.len {
+                    continue;
+                }
+                for &window in windows {
+                    let dist = pass.rows[done * width + window.len];
+                    let len = window.len.max(r.len) as f64;
+                    if dist <= tol * len + 1e-9 && core_compatible(pass.core[window.len], r.core) {
+                        out.push((
+                            r.term,
+                            SpanCand {
+                                window,
+                                item_idx: r.item,
+                                err: dist / len,
+                                alternate: scale < 1.0,
+                            },
+                        ));
+                    }
+                }
             }
         }
     }
@@ -2163,6 +2143,44 @@ mod imp {
             }
         }
         Ok(out)
+    }
+
+    // The same spelling can have different token boundaries, readings or particle roles.
+    // Include the following token's effect on the tail, but ignore absolute positions.
+    fn same_residual_input(
+        text: &str,
+        b: &[usize],
+        tokens: &[JaToken],
+        a: (usize, Window),
+        z: (usize, Window),
+    ) -> bool {
+        let span = |(i, w): (usize, Window)| {
+            let start = tokens[i].start;
+            let tail = &tokens[w.tok_j];
+            let follows = tokens
+                .get(w.tok_j + 1)
+                .is_some_and(|t| t.start == tail.end && t.follows_name);
+            (
+                &text[b[start]..b[w.end_pos]],
+                w.tok_j - i,
+                w.end_pos != tail.end,
+                follows,
+            )
+        };
+        span(a) == span(z)
+            && tokens[a.0..=a.1.tok_j]
+                .iter()
+                .zip(&tokens[z.0..=z.1.tok_j])
+                .all(|(x, y)| {
+                    x.end - x.start == y.end - y.start
+                        && x.is_particle == y.is_particle
+                        && x.is_aux == y.is_aux
+                        && x.is_common_word == y.is_common_word
+                        && x.is_tail_kana == y.is_tail_kana
+                        && x.merged_tail_mora == y.merged_tail_mora
+                        && x.morae == y.morae
+                        && x.alt_morae == y.alt_morae
+                })
     }
 
     /// Rules 1, 2, 4, 5: When a candidate window shares a kanji literal prefix
@@ -2577,25 +2595,20 @@ mod imp {
             return Ok(());
         }
         let max_window_morae = index.max_morae + 3;
-        let mut dp_stack: Vec<Vec<f64>> = Vec::with_capacity(max_window_morae + 2);
+        let mut pass = Pass::default();
+        let mut windows = Vec::new();
         let mut window_morae: Vec<SampleMora> = Vec::with_capacity(max_window_morae + 4);
         let mut alt_buf: Vec<SampleMora> = Vec::with_capacity(max_window_morae + 4);
-        let mut hits: Vec<(usize, f64)> = Vec::new();
+
         let mut aux_row: Vec<f64> = Vec::new();
         let mut memo = Memo::default();
-
-        #[derive(Clone, Copy)]
-        struct SpanCand {
-            end_pos: usize,
-            tok_j: usize,
-            item_idx: usize,
-            err: f64,
-            prev_end: Option<usize>,
-        }
+        // Keep at most one rejected context per alias, independent of transcript length.
+        let mut rejected = vec![None; items.len()];
 
         // Candidates of the current start position, by term id.
         let mut cands: Vec<(usize, SpanCand)> = Vec::new();
         let mut by_end: Vec<SpanCand> = Vec::new();
+        let mut accepted: Vec<(usize, f64)> = Vec::new();
 
         for i in 0..tokens.len() {
             if tokens[i].is_boundary_block || tokens[i].is_bad_start {
@@ -2605,6 +2618,8 @@ mod imp {
             window_morae.clear();
 
             cands.clear();
+            accepted.clear();
+            windows.clear();
 
             for j in i..tokens.len() {
                 if tokens[j].is_boundary_block {
@@ -2665,28 +2680,25 @@ mod imp {
                     continue;
                 }
 
-                if window_morae.len() >= 3 {
-                    hits.clear();
-                    index.search(
-                        &window_morae,
-                        1.0,
-                        &scan.allowed,
-                        items,
-                        &mut dp_stack,
-                        &mut hits,
-                    );
-                    for &(item_idx, err) in &hits {
-                        let term_id = items[item_idx].id;
-                        cands.push((
-                            term_id,
-                            SpanCand {
-                                end_pos: end,
-                                tok_j: j,
-                                item_idx,
-                                err,
-                                prev_end,
-                            },
-                        ));
+                let window = Window {
+                    len: window_morae.len(),
+                    end_pos: end,
+                    tok_j: j,
+                    prev_end,
+                };
+                if window.len >= 3 {
+                    // Tail particles regain their deletion restriction in longer windows.
+                    if tail_before_particle {
+                        index.search_windows(
+                            &window_morae,
+                            &[window],
+                            1.0,
+                            &scan.allowed,
+                            &mut pass,
+                            &mut cands,
+                        );
+                    } else {
+                        windows.push(window);
                     }
                 }
 
@@ -2703,28 +2715,20 @@ mod imp {
                         alt_buf.extend_from_slice(&window_morae);
                         push_sample_mora(&mut alt_buf, tail_m, false);
                         if alt_buf.len() >= 3 && alt_buf.len() <= max_window_morae {
-                            hits.clear();
-                            index.search(
+                            let extended = Window {
+                                len: alt_buf.len(),
+                                end_pos: ext_end,
+                                tok_j: j + 1,
+                                prev_end: Some(end),
+                            };
+                            index.search_windows(
                                 &alt_buf,
+                                &[extended],
                                 1.0,
                                 &scan.allowed,
-                                items,
-                                &mut dp_stack,
-                                &mut hits,
+                                &mut pass,
+                                &mut cands,
                             );
-                            for &(item_idx, err) in &hits {
-                                let term_id = items[item_idx].id;
-                                cands.push((
-                                    term_id,
-                                    SpanCand {
-                                        end_pos: ext_end,
-                                        tok_j: j + 1,
-                                        item_idx,
-                                        err,
-                                        prev_end: Some(end),
-                                    },
-                                ));
-                            }
                         }
                     }
                 }
@@ -2747,28 +2751,18 @@ mod imp {
                         if alt_buf.len() < 3 || alt_buf.len() > max_window_morae {
                             continue;
                         }
-                        hits.clear();
-                        index.search(
+                        let alternate = Window {
+                            len: alt_buf.len(),
+                            ..window
+                        };
+                        index.search_windows(
                             &alt_buf,
+                            &[alternate],
                             0.45,
                             &scan.allowed,
-                            items,
-                            &mut dp_stack,
-                            &mut hits,
+                            &mut pass,
+                            &mut cands,
                         );
-                        for &(item_idx, err) in &hits {
-                            let term_id = items[item_idx].id;
-                            cands.push((
-                                term_id,
-                                SpanCand {
-                                    end_pos: end,
-                                    tok_j: j,
-                                    item_idx,
-                                    err,
-                                    prev_end,
-                                },
-                            ));
-                        }
                     }
                 }
 
@@ -2779,14 +2773,26 @@ mod imp {
                 }
             }
 
+            index.search_windows(
+                &window_morae,
+                &windows,
+                1.0,
+                &scan.allowed,
+                &mut pass,
+                &mut cands,
+            );
+
             // Item 5: Resolve best span per term for this start position `i`.
             // Terms are tried in dictionary order, so equally close ones resolve the
             // same way on every run.
-            cands.sort_by_key(|&(term_id, _)| term_id);
+            cands.sort_by_key(|&(term_id, cand)| (term_id, cand.alternate));
             for group in cands.chunk_by(|a, b| a.0 == b.0) {
                 by_end.clear();
                 for &(_, cand) in group {
-                    match by_end.iter_mut().find(|e| e.end_pos == cand.end_pos) {
+                    match by_end
+                        .iter_mut()
+                        .find(|e| e.window.end_pos == cand.window.end_pos)
+                    {
                         Some(e) if cand.err < e.err => *e = cand,
                         Some(_) => {}
                         None => by_end.push(cand),
@@ -2794,10 +2800,10 @@ mod imp {
                 }
 
                 let valid = by_end.iter().filter(|cand| {
-                    cand.prev_end.is_none_or(|pe| {
+                    cand.window.prev_end.is_none_or(|pe| {
                         by_end
                             .iter()
-                            .find(|e| e.end_pos == pe)
+                            .find(|e| e.window.end_pos == pe)
                             .is_none_or(|prev| cand.err + 1e-9 < prev.err)
                     })
                 });
@@ -2806,16 +2812,33 @@ mod imp {
                     a.err
                         .partial_cmp(&b.err)
                         .unwrap_or(std::cmp::Ordering::Equal)
-                        .then(b.end_pos.cmp(&a.end_pos))
+                        .then(b.window.end_pos.cmp(&a.window.end_pos))
                 }) else {
                     continue;
                 };
 
+                let item = &items[best.item_idx];
+                let orig_start = orig_pos[start];
+                let orig_end = orig_pos[best.window.end_pos];
+                // Literal aliases can be promoted ahead of conversions, even from other languages.
+                // Keep them independent of the ordinary score race.
+                let original = &scan.text[scan.b[orig_start]..scan.b[orig_end]];
+                let literal = original.eq_ignore_ascii_case(&item.alias);
+                let prior = accepted.iter_mut().find(|(end, _)| *end == orig_end);
+                if !literal && let Some((_, score)) = &prior {
+                    let cfg = &scan.engine.dict.0[item.id].1;
+                    let candidate = best.err - cfg.weight - scan.bonus(cfg, orig_start, orig_end);
+                    // Equal scores retain the earlier dictionary entry in Scan::finish.
+                    if candidate >= *score {
+                        continue;
+                    }
+                }
+
                 // Item 5: Never leave a stray trailing kana/mora from the same name.
                 if best.err > 1e-9
-                    && best.end_pos == tokens[best.tok_j].end
-                    && let Some(next_tok) = tokens.get(best.tok_j + 1)
-                    && next_tok.start == best.end_pos
+                    && best.window.end_pos == tokens[best.window.tok_j].end
+                    && let Some(next_tok) = tokens.get(best.window.tok_j + 1)
+                    && next_tok.start == best.window.end_pos
                     && !next_tok.is_boundary_block
                     && next_tok.is_tail_kana
                 {
@@ -2823,11 +2846,11 @@ mod imp {
                     if next_tok.is_stray_tail {
                         continue;
                     }
-                    let crate::Sound::Ja(sound) = &items[best.item_idx].sound else {
+                    let crate::Sound::Ja(sound) = &item.sound else {
                         continue;
                     };
                     let mut ext: Vec<SampleMora> = Vec::new();
-                    for tok in &tokens[i..=best.tok_j] {
+                    for tok in &tokens[i..=best.window.tok_j] {
                         for &m in &tok.morae {
                             push_sample_mora(&mut ext, m, tok.is_particle);
                         }
@@ -2842,27 +2865,41 @@ mod imp {
                     }
                 }
 
+                let context = (i, best.window);
+                if rejected[best.item_idx]
+                    .is_some_and(|old| same_residual_input(norm_text, norm_b, tokens, old, context))
+                {
+                    continue;
+                }
                 // Rules 1, 2, 4, 5: Shared literal prefix/suffix residual-segment check.
-                if let crate::Sound::Ja(sound) = &items[best.item_idx].sound
+                if let crate::Sound::Ja(sound) = &item.sound
                     && !residual_guard(
                         norm_text,
                         norm_b,
                         tokens,
                         i,
-                        best.tok_j,
-                        best.end_pos,
+                        best.window.tok_j,
+                        best.window.end_pos,
                         sound,
                         &mut aux_row,
                         &mut memo,
                     )?
                 {
+                    rejected[best.item_idx] = Some(context);
                     continue;
                 }
 
-                let orig_start = orig_pos[start];
-                let orig_end = orig_pos[best.end_pos];
                 if grapheme_safe(scan.text, scan.b[orig_start], scan.b[orig_end]) {
-                    scan.add(&items[best.item_idx], orig_start, orig_end, best.err);
+                    let before = scan.changes.len();
+                    scan.add(item, orig_start, orig_end, best.err);
+                    // A rejected or already indexed match must not suppress another term.
+                    if !literal && let Some(change) = scan.changes.get(before) {
+                        if let Some((_, score)) = prior {
+                            *score = change.score;
+                        } else {
+                            accepted.push((orig_end, change.score));
+                        }
+                    }
                 }
             }
         }
@@ -2872,6 +2909,119 @@ mod imp {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[test]
+        fn shared_windows_match_independent_distances() {
+            let mut seed = 0x56a7_u32;
+            let mut pick = |n: usize| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 8) as usize % n
+            };
+            let alphabet = kana_to_morae("カガトナッンーイxy");
+            let mut targets = vec![kana_to_morae("カガトナx")];
+            for _ in 0..80 {
+                let mut target = kana_to_morae("カガト");
+                for _ in 0..pick(7) {
+                    target.push(alphabet[pick(alphabet.len())]);
+                }
+                targets.push(target);
+            }
+            let items: Vec<_> = targets
+                .iter()
+                .enumerate()
+                .map(|(id, t)| Item {
+                    explicit: false,
+                    id,
+                    alias: String::new(),
+                    len: t.len(),
+                    sound: crate::Sound::Ja(Sound {
+                        surface: String::new(),
+                        targets: vec![t.clone()],
+                    }),
+                })
+                .collect();
+            let index = Index::build(&items);
+            let mut pass = Pass::default();
+            let mut row = Vec::new();
+            let mut hits = Vec::new();
+            for trial in 0..100 {
+                // A unit substitution at length five lands exactly on the normal limit.
+                let mut input = if trial == 0 {
+                    kana_to_morae("カガトナy")
+                } else {
+                    targets[pick(targets.len())].clone()
+                };
+                if trial != 0 {
+                    let pos = pick(input.len());
+                    input[pos] = alphabet[pick(alphabet.len())];
+                    for _ in 0..pick(4) {
+                        input.push(alphabet[pick(alphabet.len())]);
+                    }
+                }
+                let sample: Vec<_> = input
+                    .into_iter()
+                    .map(|mora| SampleMora {
+                        mora,
+                        from_particle: trial != 0 && pick(7) == 0,
+                    })
+                    .collect();
+                let windows: Vec<_> = (3..=sample.len())
+                    .map(|len| Window {
+                        len,
+                        end_pos: len,
+                        tok_j: 0,
+                        prev_end: None,
+                    })
+                    .collect();
+                let allowed: Vec<_> = items.iter().map(|_| trial == 0 || pick(4) != 0).collect();
+                for scale in [1.0, 0.45] {
+                    hits.clear();
+                    index.search_windows(&sample, &windows, scale, &allowed, &mut pass, &mut hits);
+                    let mut actual: Vec<_> = hits
+                        .iter()
+                        .map(|&(_, c)| (c.window.len, c.item_idx, c.err.to_bits()))
+                        .collect();
+                    actual.sort_unstable();
+                    let mut expected = Vec::new();
+                    for w in &windows {
+                        for item in &items {
+                            let crate::Sound::Ja(sound) = &item.sound else {
+                                unreachable!()
+                            };
+                            if allowed[item.id]
+                                && let Some(err) =
+                                    sound.exact_error(&sample[..w.len], scale, &mut row)
+                            {
+                                expected.push((w.len, item.id, err.to_bits()));
+                            }
+                        }
+                    }
+                    assert_eq!(actual, expected, "trial {trial}, scale {scale}");
+                }
+            }
+        }
+
+        #[test]
+        fn same_span_respects_weights_keywords_and_dictionary_order() {
+            let corrector = Corrector::new(
+                Lang::Ja,
+                serde_json::json!({
+                    "甲": {"reading":["トウキョウダイガク"]},
+                    "乙": {"reading":["トウキョウダイガク"], "weight":0.1},
+                    "丙": {"reading":["トウキョウダイガク"], "weight":0.1},
+                    "丁": {"reading":["トウキョウダイガク"], "keywords":["研究"]},
+                }),
+            )
+            .unwrap();
+            for (text, winner) in [
+                ("トウキョウダイガク。", "乙"),
+                ("トウキョウダイガク。研究", "丁"),
+            ] {
+                let result = corrector.correct_with_changes(text, false).unwrap();
+                assert_eq!(result.changes.len(), 1);
+                assert_eq!(result.changes[0].replacement, winner);
+            }
+        }
 
         #[test]
         fn mora_normalization_and_particles() {

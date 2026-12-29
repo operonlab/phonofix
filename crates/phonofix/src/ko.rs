@@ -1069,7 +1069,41 @@ fn coda_cost(a: u8, b: u8) -> f64 {
     0.65
 }
 
+const PHONES: usize = 19 + 21 + 28;
+impl Phone {
+    fn id(self) -> usize {
+        match self {
+            Self::Onset(i) => i as usize,
+            Self::Vowel(i) => 19 + i as usize,
+            Self::Coda(i) => 40 + i as usize,
+            Self::Other(_) => PHONES,
+        }
+    }
+}
+static SUBSTITUTIONS: std::sync::LazyLock<[[f64; PHONES]; PHONES]> =
+    std::sync::LazyLock::new(|| {
+        let phones = (0..19)
+            .map(Phone::Onset)
+            .chain((0..21).map(Phone::Vowel))
+            .chain((0..28).map(Phone::Coda));
+        let mut table = [[0.; PHONES]; PHONES];
+        for y in phones.clone() {
+            for x in phones.clone() {
+                table[y.id()][x.id()] = substitution(x, y);
+            }
+        }
+        table
+    });
+
 fn sub_cost(a: Phone, b: Phone) -> f64 {
+    SUBSTITUTIONS
+        .get(b.id())
+        .and_then(|r| r.get(a.id()))
+        .copied()
+        .unwrap_or_else(|| substitution(a, b))
+}
+
+fn substitution(a: Phone, b: Phone) -> f64 {
     match (a, b) {
         (Phone::Onset(x), Phone::Onset(y)) => onset_cost(x, y),
         (Phone::Vowel(x), Phone::Vowel(y)) => vowel_cost(x, y),
@@ -1169,7 +1203,7 @@ fn residual_ok(sample: &Target, target: &Target, row: &mut Vec<f64>) -> bool {
     }
 
     // Rule 3: Trailing particle whose stem is a literal prefix of the target.
-    for &(p, rule) in PARTICLES {
+    for &(p, rule) in particles(&sample.no_space) {
         if let Some(stem) = sample.no_space.strip_suffix(p)
             && !stem.is_empty()
             && let Some(prev_char) = stem.chars().next_back()
@@ -1579,6 +1613,25 @@ pub(super) fn eojeols(text: &str) -> Vec<Eojeol> {
     out
 }
 
+fn particles(s: &str) -> &'static [(&'static str, Batchim)] {
+    type Endings = HashMap<char, Vec<(&'static str, Batchim)>>;
+    static ENDINGS: std::sync::LazyLock<Endings> = std::sync::LazyLock::new(|| {
+        let mut endings = Endings::new();
+        // Keep the original suffix order when several cuts are possible.
+        for &(suffix, rule) in PARTICLES {
+            endings
+                .entry(suffix.chars().next_back().unwrap())
+                .or_default()
+                .push((suffix, rule));
+        }
+        endings
+    });
+    s.chars()
+        .next_back()
+        .and_then(|c| ENDINGS.get(&c))
+        .map_or(&[], Vec::as_slice)
+}
+
 fn batchim_matches(prev: char, rule: Batchim) -> bool {
     let Some(sy) = decompose(prev) else {
         return true;
@@ -1595,7 +1648,7 @@ fn batchim_matches(prev: char, rule: Batchim) -> bool {
 pub(super) fn candidate_ends(text: &str, b: &[usize], start: usize, eojeol: &Eojeol) -> Vec<usize> {
     let mut ends = vec![eojeol.end];
     let slice = &text[b[eojeol.start]..b[eojeol.end]];
-    for &(p, rule) in PARTICLES {
+    for &(p, rule) in particles(slice) {
         if let Some(stem) = slice.strip_suffix(p) {
             let Some(prev_char) = stem.chars().next_back() else {
                 continue;
@@ -1809,6 +1862,20 @@ pub(super) fn fuzzy(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_costs_cover_all_jamo_and_literal_fallback() {
+        let phones = (0..19)
+            .map(Phone::Onset)
+            .chain((0..21).map(Phone::Vowel))
+            .chain((0..28).map(Phone::Coda))
+            .chain([Phone::Other('a'), Phone::Other('中')]);
+        for x in phones.clone() {
+            for y in phones.clone() {
+                assert_eq!(sub_cost(x, y), substitution(x, y));
+            }
+        }
+    }
 
     fn variants_of(s: &str) -> Vec<Vec<Phone>> {
         Target::from_str(s).variants
