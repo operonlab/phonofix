@@ -91,6 +91,21 @@ enum Batchim {
     CodaNotR,
 }
 
+/// Forms of address written directly after a name, before any particle (이정재 + 씨 + 가).
+const HONORIFICS: &[&str] = &[
+    "선생님",
+    "교수님",
+    "감독님",
+    "대표님",
+    "사장님",
+    "감독",
+    "선수",
+    "배우",
+    "대표",
+    "씨",
+    "님",
+];
+
 const PARTICLES: &[(&str, Batchim)] = &[
     // 3+ syllables
     ("에서부터", Batchim::Any),
@@ -1595,6 +1610,17 @@ pub(super) fn candidate_ends(text: &str, b: &[usize], start: usize, eojeol: &Eoj
             }
         }
     }
+    for i in 0..ends.len() {
+        let stem = &text[b[eojeol.start]..b[ends[i]]];
+        for title in HONORIFICS {
+            if stem.ends_with(title) {
+                let cut = ends[i] - title.chars().count();
+                if cut > start && cut > eojeol.start && !ends.contains(&cut) {
+                    ends.push(cut);
+                }
+            }
+        }
+    }
     ends
 }
 
@@ -1628,9 +1654,21 @@ pub(super) fn valid_literal_span(text: &str, b: &[usize], start: usize, end: usi
     let Some(prev_char) = text[b[start]..b[end]].chars().next_back() else {
         return false;
     };
-    PARTICLES
-        .iter()
-        .any(|&(p, rule)| p == tail && batchim_matches(prev_char, rule))
+    let particle = |prev: char, tail: &str| {
+        PARTICLES
+            .iter()
+            .any(|&(p, rule)| p == tail && batchim_matches(prev, rule))
+    };
+    particle(prev_char, tail)
+        || HONORIFICS.iter().any(|title| {
+            tail.strip_prefix(title).is_some_and(|rest| {
+                rest.is_empty()
+                    || title
+                        .chars()
+                        .next_back()
+                        .is_some_and(|last| particle(last, rest))
+            })
+        })
 }
 
 #[allow(clippy::too_many_arguments)]

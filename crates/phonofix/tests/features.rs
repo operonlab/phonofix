@@ -1087,3 +1087,32 @@ fn ja_names_do_not_cross_an_object_particle() {
         assert_eq!(c.correct(text).unwrap(), text);
     }
 }
+
+#[cfg(feature = "ja")]
+#[test]
+fn ja_names_before_titles() {
+    let c = Corrector::new(Lang::Ja, json!({"宮崎駿": {"reading": ["みやざきはやお"]}})).unwrap();
+    for tail in ["さん", "監督", "です", "の映画"] {
+        assert_eq!(
+            c.correct(&format!("宮崎はやお{tail}")).unwrap(),
+            format!("宮崎駿{tail}")
+        );
+    }
+    assert_eq!(c.correct("宮崎はやお店").unwrap(), "宮崎はやお店");
+}
+
+#[test]
+fn ko_names_before_titles() {
+    let c = Corrector::new(
+        Lang::Ko,
+        json!({"이정재": [], "케이뱅크": {"aliases": ["K-Bank"]}}),
+    )
+    .unwrap();
+    for tail in ["씨", "님", "씨가", "감독은", "선수", "선생님"] {
+        assert_eq!(
+            c.correct(&format!("이정제{tail}")).unwrap(),
+            format!("이정재{tail}")
+        );
+    }
+    assert_eq!(c.correct("K-Bank님").unwrap(), "케이뱅크님");
+}

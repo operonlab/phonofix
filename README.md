@@ -41,7 +41,7 @@
 
 | | Rust CLI and library (`crates/`) | Python package (`src/`) |
 |---|---|---|
-| Languages | Chinese, English | Chinese, English, Japanese |
+| Languages | Chinese, English, Japanese, Korean | Chinese, English, Japanese |
 | Needs | nothing; one executable | Python 3.10+, espeak-ng for English |
 | Word conversion, cross-script matching, pinyin input | yes | no |
 | Status | new, not released yet: build from source | on PyPI, fixes only |
@@ -71,6 +71,12 @@ A dictionary file (JSON or YAML) can also convert words literally, with context 
   "永和豆漿": {"convert": ["永豆"], "keywords": ["吃", "早餐"]},
   "勇者鬥惡龍": {"convert": ["永豆"], "keywords": ["玩", "遊戲"]}
 }
+```
+
+Japanese and Korean terms go in the same file. Japanese names need their reading:
+
+```json
+{"米津玄師": {"reading": ["よねづけんし"]}, "강남역": [], "東京駅": {"lang": "ja"}}
 ```
 
 | Option | What it does |

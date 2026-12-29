@@ -1162,6 +1162,7 @@ mod imp {
         is_case_particle: bool,
         is_stray_tail: bool,
         is_object_particle: bool,
+        follows_name: bool,
         is_verb_continuation: bool,
         /// If IPADIC fused a trailing お/を/わ/は with a following single-char
         /// particle (e.g. お + の -> おの), store the first kana's mora so a
@@ -1237,7 +1238,10 @@ mod imp {
             let is_particle = pos1 == "助詞";
             let is_aux = pos1 == "助動詞";
             let is_tail_kana = matches!(surface, "お" | "を" | "わ" | "は");
-            let merged_tail_mora = {
+            let merged_tail_mora = if surface == "おさん" {
+                // The end of a name run together with さん: はやおさん.
+                base_kana_mora('オ')
+            } else {
                 let mut cs = surface.chars();
                 match (cs.next(), cs.next(), cs.next()) {
                     (
@@ -1318,6 +1322,22 @@ mod imp {
                     && matches!(surface, "へ" | "を" | "に" | "が" | "は"),
                 is_stray_tail: false,
                 is_object_particle: is_particle && surface == "を",
+                follows_name: is_particle
+                    || pos1 == "助動詞"
+                    || (pos1 == "名詞" && pos2 == "接尾")
+                    || matches!(
+                        surface,
+                        "監督"
+                            | "先生"
+                            | "選手"
+                            | "社長"
+                            | "会長"
+                            | "部長"
+                            | "教授"
+                            | "首相"
+                            | "大臣"
+                            | "本人"
+                    ),
                 is_verb_continuation,
                 merged_tail_mora,
                 morae,
@@ -2196,7 +2216,7 @@ mod imp {
                     && tok.is_tail_kana
                     && tokens
                         .get(full_end_j + 1)
-                        .is_some_and(|n| n.start == tok.end && n.is_particle);
+                        .is_some_and(|n| n.start == tok.end && n.follows_name);
                 let fp = tok.is_particle && !is_absorbed_tail;
                 for &m in &tok.morae {
                     push_sample_mora(&mut rem_sample, m, fp);
@@ -2252,7 +2272,7 @@ mod imp {
                     && tok.is_tail_kana
                     && tokens
                         .get(full_end_j + 1)
-                        .is_some_and(|n| n.start == tok.end && n.is_particle);
+                        .is_some_and(|n| n.start == tok.end && n.follows_name);
                 (tok.is_particle && !is_absorbed_tail) || tok.is_aux
             });
             if rem_has_particle_or_aux
@@ -2556,7 +2576,7 @@ mod imp {
                     && tokens[j].is_tail_kana
                     && tokens
                         .get(j + 1)
-                        .is_some_and(|n| n.start == tokens[j].end && n.is_particle);
+                        .is_some_and(|n| n.start == tokens[j].end && n.follows_name);
 
                 let cur_from_particle = tokens[j].is_particle && !tail_before_particle;
                 let prev_len = window_morae.len();
