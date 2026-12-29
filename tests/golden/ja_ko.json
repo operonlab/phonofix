@@ -1,0 +1,597 @@
+{
+ "note": "Whisper output of synthetic voices; turbo = large-v3-turbo, tiny = whisper-tiny",
+ "ja": {
+  "terms": {
+   "任天堂": {
+    "reading": [
+     "にんてんどう"
+    ]
+   },
+   "北千住": {
+    "reading": [
+     "きたせんじゅ"
+    ]
+   },
+   "呪術廻戦": {
+    "reading": [
+     "じゅじゅつかいせん"
+    ]
+   },
+   "夏目漱石": {
+    "reading": [
+     "なつめそうせき"
+    ]
+   },
+   "宮崎駿": {
+    "reading": [
+     "みやざきはやお"
+    ]
+   },
+   "庵野秀明": {
+    "reading": [
+     "あんのひであき"
+    ]
+   },
+   "日本経済新聞": {
+    "reading": [
+     "にほんけいざいしんぶん"
+    ]
+   },
+   "星野源": {
+    "reading": [
+     "ほしのげん"
+    ]
+   },
+   "東野圭吾": {
+    "reading": [
+     "ひがしのけいご"
+    ]
+   },
+   "椎名林檎": {
+    "reading": [
+     "しいなりんご"
+    ]
+   },
+   "武蔵小杉": {
+    "reading": [
+     "むさしこすぎ"
+    ]
+   },
+   "清澄白河": {
+    "reading": [
+     "きよすみしらかわ"
+    ]
+   },
+   "渋沢栄一": {
+    "reading": [
+     "しぶさわえいいち"
+    ]
+   },
+   "炭治郎": {
+    "reading": [
+     "たんじろう"
+    ]
+   },
+   "米津玄師": {
+    "reading": [
+     "よねづけんし"
+    ]
+   },
+   "羽生結弦": {
+    "reading": [
+     "はにゅうゆづる"
+    ]
+   },
+   "葬送のフリーレン": {
+    "reading": [
+     "そうそうのふりーれん"
+    ]
+   },
+   "講談社": {
+    "reading": [
+     "こうだんしゃ"
+    ]
+   },
+   "高輪ゲートウェイ": {
+    "reading": [
+     "たかなわげーとうぇい"
+    ]
+   },
+   "髙島屋": {
+    "reading": [
+     "たかしまや"
+    ]
+   }
+  },
+  "pairs": [
+   {
+    "term": "米津玄師",
+    "text": "昨日米津健史について話しました",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "東野圭吾",
+    "text": "昨日、東野警護について話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "星野源",
+    "text": "昨日、星の源について話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "高輪ゲートウェイ",
+    "text": "昨日、高輪ゲートウェイについて話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "宮崎駿",
+    "text": "昨日、宮崎駿について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "椎名林檎",
+    "text": "昨日、シーナリンゴについて話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "庵野秀明",
+    "text": "昨日、庵野秀明について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "羽生結弦",
+    "text": "昨日、羽生譲るについて話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "渋沢栄一",
+    "text": "昨日、渋沢栄一について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "北千住",
+    "text": "昨日、北千住について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "武蔵小杉",
+    "text": "昨日、武蔵小杉について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "清澄白河",
+    "text": "昨日清澄白川について話しました",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "髙島屋",
+    "text": "昨日、高島屋について話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "任天堂",
+    "text": "昨日、任天堂について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "講談社",
+    "text": "昨日、高段車について話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "日本経済新聞",
+    "text": "昨日、日本経済新聞について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "呪術廻戦",
+    "text": "昨日、呪術改善について話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "葬送のフリーレン",
+    "text": "昨日、早々のフリーレンについて話しました。",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "炭治郎",
+    "text": "昨日、炭治郎について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "夏目漱石",
+    "text": "昨日、夏目漱石について話しました。",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "米津玄師",
+    "text": "昨日、4ネズケン氏について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "東野圭吾",
+    "text": "昨日、気がしの経営後について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "星野源",
+    "text": "昨日、星の限について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "高輪ゲートウェイ",
+    "text": "昨日高田はゲートレーについて話しました",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "宮崎駿",
+    "text": "昨日、宮崎はやをについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "椎名林檎",
+    "text": "昨日、CNLingoについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "庵野秀明",
+    "text": "昨日、案の日でやきについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "羽生結弦",
+    "text": "昨日、羽入ゆずるについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "渋沢栄一",
+    "text": "昨日、死部さまれ映日について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "北千住",
+    "text": "昨日、日田戦住について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "武蔵小杉",
+    "text": "昨日、無災しこすぎについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "清澄白河",
+    "text": "昨日、気をすみしらかわについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "髙島屋",
+    "text": "昨日高島屋について話しました",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "任天堂",
+    "text": "昨日、人点道について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "講談社",
+    "text": "昨日、ごお願いいたします。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "呪術廻戦",
+    "text": "昨日、10月回戦について話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "葬送のフリーレン",
+    "text": "昨日、装装のフリーレンについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "炭治郎",
+    "text": "昨日、感じろをについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "夏目漱石",
+    "text": "昨日、夏メソーセキについて話しました。",
+    "asr": "tiny",
+    "heard_right": false
+   }
+  ]
+ },
+ "ko": {
+  "terms": {
+   "강남역": {},
+   "광화문": {},
+   "김소월": {},
+   "롯데월드": {},
+   "박찬욱": {},
+   "불국사": {},
+   "블랙핑크": {},
+   "세종대왕": {},
+   "손흥민": {},
+   "아이유": {},
+   "엔씨소프트": {},
+   "오징어게임": {},
+   "이순신": {},
+   "이재용": {},
+   "이정재": {},
+   "카카오뱅크": {},
+   "토스증권": {},
+   "판교": {},
+   "한강공원": {},
+   "해운대": {}
+  },
+  "pairs": [
+   {
+    "term": "카카오뱅크",
+    "text": "어제 카카오뱅크 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "손흥민",
+    "text": "어제 손흥민 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "세종대왕",
+    "text": "어제 세종대왕 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "이재용",
+    "text": "어제 이재용 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "광화문",
+    "text": "어제 광화문 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "박찬욱",
+    "text": "어제 박찬욱 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "이정재",
+    "text": "어제 이정재 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "블랙핑크",
+    "text": "어제 블랙핑크 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "아이유",
+    "text": "어제 아이유 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "롯데월드",
+    "text": "어제 롯데월드 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "해운대",
+    "text": "어제 해운대 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "강남역",
+    "text": "어제 강남역 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "판교",
+    "text": "어제 판교 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "토스증권",
+    "text": "어제 토스증권 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "엔씨소프트",
+    "text": "어제 NC소프트 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "오징어게임",
+    "text": "어제 오징어 게임 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": false
+   },
+   {
+    "term": "이순신",
+    "text": "어제 이순신 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "김소월",
+    "text": "어제 김소월 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "불국사",
+    "text": "어제 불국사 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "한강공원",
+    "text": "어제 한강공원 이야기를 했어요.",
+    "asr": "turbo",
+    "heard_right": true
+   },
+   {
+    "term": "카카오뱅크",
+    "text": "어제 카카오븐크 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "손흥민",
+    "text": "어제 순금인 이하기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "세종대왕",
+    "text": "어제 세종태왕 이학이 를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "이재용",
+    "text": "어제 이제용 이야기 를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "광화문",
+    "text": "어제 광고 야문미 이야기 를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "박찬욱",
+    "text": "어제 닭채눈 이하기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "이정재",
+    "text": "어제 2정제 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "블랙핑크",
+    "text": "어제 블랙 핑크 이어기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "아이유",
+    "text": "어제 아유의 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "롯데월드",
+    "text": "어제 롯데월드 이하기를 했어요.",
+    "asr": "tiny",
+    "heard_right": true
+   },
+   {
+    "term": "해운대",
+    "text": "어제 대운데 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "강남역",
+    "text": "어제 강남력 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "토스증권",
+    "text": "어제 투스 증권 이야기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "엔씨소프트",
+    "text": "어제 엔시소프트 이하기를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "오징어게임",
+    "text": "어제 오징어 게임 이야기 를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   },
+   {
+    "term": "이순신",
+    "text": "어제 이순신 이야기 를 했어요.",
+    "asr": "tiny",
+    "heard_right": true
+   },
+   {
+    "term": "김소월",
+    "text": "어제 김소월 이하기를 했어요.",
+    "asr": "tiny",
+    "heard_right": true
+   },
+   {
+    "term": "한강공원",
+    "text": "어제 한강 공원 이학이 를 했어요.",
+    "asr": "tiny",
+    "heard_right": false
+   }
+  ]
+ }
+}
