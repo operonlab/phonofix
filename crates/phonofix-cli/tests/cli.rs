@@ -1,0 +1,65 @@
+use std::{
+    io::Write,
+    process::{Command, Stdio},
+};
+fn cli() -> Command {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_phonofix"));
+    cmd.arg("correct");
+    cmd
+}
+#[test]
+fn original_context_and_offsets() {
+    let out = cli()
+        .args([
+            "--lang",
+            "auto",
+            "--terms",
+            "tests/terms.yaml",
+            "--json",
+            "--exact",
+            "🙂Sonic，北車",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{:?}", out);
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(result["text"], "🙂新詞，台北車站");
+    let changes = &result["changes"];
+    assert_eq!(changes[0]["start"], 4);
+    assert_eq!(changes[0]["end"], 9);
+    assert_eq!(changes[0]["original"], "Sonic");
+    assert_eq!(changes[0]["replacement"], "新詞");
+    assert_eq!(changes[1]["start"], 12);
+    assert_eq!(changes[1]["end"], 18);
+}
+#[test]
+fn stdin_protected() {
+    let mut child = cli()
+        .args(["--lang", "en", "--term", "Sonnet", "--protect", "Sonic"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"Sonic sonnet\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    assert_eq!(out.stdout, b"Sonic Sonnet\n");
+}
+#[test]
+fn dictionary_errors() {
+    for path in ["tests/bad.json", "tests/missing.yaml"] {
+        let out = cli().args(["--terms", path, "text"]).output().unwrap();
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let msg = String::from_utf8(out.stderr).unwrap();
+        assert!(msg.contains(path));
+        if path.ends_with(".json") {
+            assert!(msg.contains("台北車站"))
+        }
+    }
+}

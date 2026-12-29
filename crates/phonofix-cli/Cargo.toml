@@ -1,0 +1,15 @@
+[package]
+name = "phonofix-cli"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[[bin]]
+name = "phonofix"
+path = "src/main.rs"
+
+[dependencies]
+phonofix = { path = "../phonofix" }
+clap = { version = "4", features = ["derive"] }
+serde_json.workspace = true
+serde_norway = "0.9"
