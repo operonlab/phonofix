@@ -131,23 +131,93 @@ fn habit(table: &[(&str, &str, &'static str)], x: &str, y: &str) -> Option<&'sta
         .find(|&&(a, b, _)| (x, y) == (a, b) || (x, y) == (b, a))
         .map(|t| t.2)
 }
-fn accents(x: &str, y: &str) -> Option<Vec<String>> {
-    if let Some(h) = habit(SYLLABLE, x, y) {
-        return Some(vec![h.into()]);
+#[derive(Clone, Copy)]
+enum Pair {
+    Unknown,
+    Accent(u64),
+    Near,
+    Far,
+}
+
+fn pair(x: &str, y: &str) -> Pair {
+    if x == y {
+        return Pair::Accent(0);
+    }
+    if habit(SYLLABLE, x, y).is_some() {
+        return Pair::Accent(1);
     }
     let (a, b) = split(x);
     let (c, d) = split(y);
-    let mut out = vec![];
+    let mut mask = 0;
     for (t, u, v) in [(INITIAL, a, c), (FINAL, b, d)] {
         if u != v {
             if let Some(h) = habit(t, u, v) {
-                out.push(h.into())
+                // Several rules share a label and must be charged only once.
+                let bit = INITIAL.iter().chain(FINAL).position(|r| r.2 == h).unwrap();
+                mask |= 2 << bit;
+            } else if let Some(i) = SPECIAL.iter().position(|&p| p == (x, y)) {
+                return Pair::Accent(1 << (16 + i));
             } else {
-                return SPECIAL.contains(&(x, y)).then(|| vec![format!("{x}>{y}")]);
+                return if distance(x, y) == 1 {
+                    Pair::Near
+                } else {
+                    Pair::Far
+                };
             }
         }
     }
-    Some(out)
+    Pair::Accent(mask)
+}
+
+#[derive(Default)]
+struct Pairs<'a> {
+    ids: HashMap<&'a str, usize>,
+    samples: HashMap<String, usize>,
+    rows: Vec<Vec<Pair>>,
+}
+impl<'a> Pairs<'a> {
+    fn index(&mut self, target: &'a Sound) -> Vec<usize> {
+        target
+            .syllables
+            .iter()
+            .map(|s| {
+                let next = self.ids.len();
+                *self.ids.entry(s).or_insert(next)
+            })
+            .collect()
+    }
+
+    fn get(&mut self, source: usize, target: usize, x: &str, y: &str) -> Pair {
+        let Some(row) = self.rows.get_mut(source) else {
+            return pair(x, y);
+        };
+        let cell = &mut row[target];
+        if matches!(cell, Pair::Unknown) {
+            *cell = pair(x, y);
+        }
+        *cell
+    }
+
+    fn prepare(&mut self, sample: &Sound, ids: &mut Vec<usize>) {
+        // Unknown Han and literal runs can make the input alphabet unbounded.
+        let max_rows = (512 * 1024) / self.ids.len().max(1);
+        ids.clear();
+        for s in &sample.syllables {
+            let id = if let Some(&id) = self.samples.get(s) {
+                id
+            } else {
+                if self.rows.len() >= max_rows {
+                    ids.push(usize::MAX);
+                    continue;
+                }
+                let id = self.rows.len();
+                self.samples.insert(s.clone(), id);
+                self.rows.push(vec![Pair::Unknown; self.ids.len()]);
+                id
+            };
+            ids.push(id);
+        }
+    }
 }
 pub struct Sound {
     syllables: Vec<String>,
@@ -216,7 +286,25 @@ impl Sound {
         }
         distance(x, y) as f64 / x.chars().count().max(y.chars().count()) as f64
     }
-    fn error(&self, t: &Self, len: usize) -> Option<f64> {
+    fn budget(&self) -> f64 {
+        match self
+            .syllables
+            .iter()
+            .filter(|s| s.chars().all(char::is_alphabetic))
+            .count()
+        {
+            0..=2 => 0.3,
+            3 => 0.65,
+            k => 0.22 * k as f64,
+        }
+    }
+    fn error(
+        &self,
+        t: &Self,
+        len: usize,
+        budget: f64,
+        mut lookup: impl FnMut(usize) -> Pair,
+    ) -> Option<f64> {
         if self.bucket != t.bucket {
             return None;
         }
@@ -228,30 +316,26 @@ impl Sound {
         if self.other != t.other || self.syllables.len() != n || n == 0 {
             return None;
         }
-        let budget = match t
-            .syllables
-            .iter()
-            .filter(|s| s.chars().all(char::is_alphabetic))
-            .count()
-        {
-            0..=2 => 0.3,
-            3 => 0.65,
-            k => 0.22 * k as f64,
-        };
         let mut total = 0.0;
-        let mut seen = std::collections::HashSet::new();
+        let mut seen = 0u64;
         for i in 0..n {
-            let (x, y) = (&self.syllables[i], &t.syllables[i]);
-            if x != y {
-                if let Some(habits) = accents(x, y) {
-                    for h in habits {
-                        if seen.insert(h) {
-                            total += if seen.len() == 1 { 0.25 } else { 0.05 }
-                        }
+            // Positions are fixed. Each non-accent substitution alone costs at least 0.6.
+            let cost = lookup(i);
+            if matches!(cost, Pair::Far) && total + 1.0 > budget + 1e-9 {
+                return None;
+            }
+            match cost {
+                Pair::Accent(mask) => {
+                    let mut fresh = mask & !seen;
+                    while fresh != 0 {
+                        total += if seen == 0 { 0.25 } else { 0.05 };
+                        seen |= fresh & fresh.wrapping_neg();
+                        fresh &= fresh - 1;
                     }
-                } else {
-                    total += if distance(x, y) == 1 { 0.6 } else { 1.0 }
                 }
+                Pair::Near => total += 0.6,
+                Pair::Far => total += 1.0,
+                Pair::Unknown => unreachable!(),
             }
             total += match (self.tones[i], t.tones[i]) {
                 (5, _) | (_, 5) => 0.0,
@@ -269,6 +353,24 @@ impl Sound {
 pub fn fuzzy(scan: &mut Scan, items: &[Item]) -> Result<()> {
     for group in items.chunk_by(|a, b| a.len == b.len) {
         let len = group[0].len;
+        let mut pairs = Pairs::default();
+        // Mixed targets compare concatenated readings even across different syllable counts.
+        let mixed = group
+            .iter()
+            .any(|item| matches!(&item.sound, super::Sound::Zh(t) if t.mixed));
+        let key = |t: &Sound| if mixed { 0 } else { t.syllables.len() };
+        let mut buckets = HashMap::<(&str, usize), Vec<_>>::new();
+        for item in group {
+            if let super::Sound::Zh(t) = &item.sound {
+                buckets.entry((&t.bucket, key(t))).or_default().push((
+                    item,
+                    t,
+                    pairs.index(t),
+                    t.budget(),
+                ));
+            }
+        }
+        let mut ids = Vec::new();
         for end in len..scan.b.len() {
             let start = end - len;
             if scan.busy[start..end].contains(&true) {
@@ -281,11 +383,19 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item]) -> Result<()> {
                 continue;
             }
             let sample = Sound::new(s)?;
-            for item in group {
-                let super::Sound::Zh(target) = &item.sound else {
-                    continue;
-                };
-                if let Some(error) = sample.error(target, len) {
+            let Some(targets) = buckets.get(&(sample.bucket.as_str(), key(&sample))) else {
+                continue;
+            };
+            pairs.prepare(&sample, &mut ids);
+            for (item, target, indices, budget) in targets {
+                if let Some(error) = sample.error(target, len, *budget, |i| {
+                    pairs.get(
+                        ids[i],
+                        indices[i],
+                        &sample.syllables[i],
+                        &target.syllables[i],
+                    )
+                }) {
                     scan.add(item, start, end, error)
                 }
             }
@@ -339,7 +449,9 @@ impl Corrector {
                     {
                         continue;
                     }
-                    if let Some(error) = sample.error(target, n) {
+                    if let Some(error) = sample.error(target, n, target.budget(), |i| {
+                        pair(&sample.syllables[i], &target.syllables[i])
+                    }) {
                         changes.push(PinyinChange {
                             start,
                             end: start + n,
@@ -378,5 +490,72 @@ impl Corrector {
         }
         text.push_str(&input[last..]);
         Ok(PinyinCorrection { text, changes })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_scores_match_distinct_accent_labels() {
+        let cases = [
+            ("zhang", "zan", &["平翹舌", "前後鼻音"][..]),
+            ("shan", "san", &["平翹舌"]),
+            ("lin", "ning", &["n/l", "前後鼻音"]),
+            ("hua", "fa", &["f/h"]),
+            ("fei", "hui", &["f/h"]),
+            ("hui", "wei", &["hui>wei"]),
+            ("lun", "ren", &["lun>ren"]),
+            ("ma", "ma", &[]),
+            ("ma", "mi", &[]),
+            ("na", "gu", &[]),
+        ];
+        let mut seed = 374u32;
+        let mut next = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            (seed >> 8) as usize
+        };
+        let mut pairs = Pairs::default();
+        for &(_, y, _) in &cases {
+            pairs.index(&Sound::from_parts("", vec![y.into()], vec![5]));
+        }
+        let mut ids = Vec::new();
+        for _ in 0..2000 {
+            let n = 1 + next() % 9;
+            let mut seen = std::collections::HashSet::new();
+            let mut total = 0.;
+            let mut x = vec!["ma".to_string()];
+            let mut y = x.clone();
+            for _ in 1..n {
+                let (a, b, labels) = cases[next() % cases.len()];
+                x.push(a.into());
+                y.push(b.into());
+                if labels.is_empty() && a != b {
+                    total += if distance(a, b) == 1 { 0.6 } else { 1. };
+                }
+                for &label in labels {
+                    if seen.insert(label) {
+                        total += if seen.len() == 1 { 0.25 } else { 0.05 };
+                    }
+                }
+            }
+            let sample = Sound::from_parts("", x, vec![5; n]);
+            let target = Sound::from_parts("", y, vec![5; n]);
+            let indices = pairs.index(&target);
+            pairs.prepare(&sample, &mut ids);
+            let got = sample.error(&target, n, target.budget(), |i| {
+                pairs.get(
+                    ids[i],
+                    indices[i],
+                    &sample.syllables[i],
+                    &target.syllables[i],
+                )
+            });
+            assert_eq!(
+                got,
+                (total <= target.budget() + 1e-9).then_some(total / n as f64)
+            );
+        }
     }
 }

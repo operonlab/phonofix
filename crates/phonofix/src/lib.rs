@@ -545,22 +545,29 @@ impl Corrector {
         };
         let edges = en::edges(&words);
         let mut hits = vec![];
+        // Auto routing can move aliases and reorder both dictionaries after construction.
+        let mut aliases = ExactTable::default();
         for item in &self.items {
             if item.alias == self.dict.0[item.id].0 || !scan.allowed[item.id] {
                 continue;
             }
             let ignore_case = matches!(item.sound, Sound::AsciiLiteral)
                 || (self.lang == Lang::En && item.explicit && item.alias.is_ascii());
-            for (start, &byte) in scan.b.iter().enumerate() {
-                let matches = if ignore_case {
-                    text.as_bytes()[byte..]
-                        .get(..item.len)
-                        .is_some_and(|s| s.eq_ignore_ascii_case(item.alias.as_bytes()))
-                } else {
-                    text[byte..].starts_with(&item.alias)
-                };
-                if matches {
-                    hits.push((start + item.len, Reverse(item.len), item));
+            aliases.insert(item.alias.to_ascii_lowercase(), (item, ignore_case));
+        }
+        if !aliases.is_empty() {
+            // ASCII folding preserves byte offsets and keeps ties in the same dictionary-order list.
+            let lower = text.to_ascii_lowercase();
+            for (len, map) in aliases.by_len {
+                for (start, bounds) in scan.b.windows(len + 1).enumerate() {
+                    let span = bounds[0]..bounds[len];
+                    if let Some(entries) = map.get(&lower[span.clone()]) {
+                        for &(item, ignore_case) in entries {
+                            if ignore_case || text[span.clone()] == item.alias {
+                                hits.push((start + len, Reverse(len), item));
+                            }
+                        }
+                    }
                 }
             }
         }
