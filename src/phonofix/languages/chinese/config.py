@@ -84,6 +84,7 @@ class ChinesePhoneticConfig:
         frozenset(("uo", "o")): "uo/ou",
         frozenset(("uo", "ou")): "uo/ou",
         frozenset(("ue", "ie")): "ue/ie",
+        frozenset(("ve", "ie")): "ue/ie",  # 略、虐在 pypinyin 是 lve、nve
     }
     # f/h 互換會連韻母一起變，只能整音節列
     SYLLABLE_HABITS = {

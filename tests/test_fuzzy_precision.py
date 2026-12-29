@@ -2,7 +2,7 @@
 
 import pytest
 
-from phonofix import ChineseEngine, EnglishEngine
+from phonofix import ChineseEngine, EnglishEngine, JapaneseEngine
 
 EN_TERMS = ["MCP", "Codex", "Claude Code", "same page", "Redis", "Opus", "session", "Vue.js"]
 ZH_TERMS = ["失焦", "實作", "骨架", "起手式", "自動套用", "同事到職", "餘裕"]
@@ -29,6 +29,7 @@ def zh():
         "in AI. MC 很多",
         # 不能從縮寫中間切開
         "API 馬上到上限",
+        "AMCP 跟 MCPC",
         "ACP 協定",
         "S O P 就是食譜",
         # 逐字母唸的字不跟單字比音近
@@ -37,7 +38,11 @@ def zh():
         "NET 版本",
         # 沒有字母、或會吃掉數字
         "共 7 個",
-        "codex-1 分支",
+        "Codex-1 分支",
+        # 句尾標點之後是下一句
+        "he said call. Dex is good",
+        "I like cloud. Cold weather",
+        "end of M. C P starts",
         # 只有部分音素像
         "stage 環境",
         "storage 滿了",
@@ -46,8 +51,7 @@ def zh():
     ],
 )
 def test_english_leaves_unrelated_text_alone(en, text):
-    out = en.correct(text)
-    assert out.lower() == text.lower()
+    assert en.correct(text) == text
 
 
 @pytest.mark.parametrize(
@@ -60,6 +64,8 @@ def test_english_leaves_unrelated_text_alone(en, text):
         ("接 MC P 進來", "接 MCP 進來"),
         ("接 mcp 進來", "接 MCP 進來"),
         ("View JS 專案", "Vue.js 專案"),
+        ("接 M. C. P. 進來", "接 MCP 進來"),
+        ("用 Cloud,Code 寫", "用 Claude Code 寫"),
     ],
 )
 def test_english_still_repairs_mishearings(en, text, expected):
@@ -98,11 +104,13 @@ def test_chinese_still_repairs_mishearings(zh, text, expected):
         ("寧靜", "您進"),
         ("師生", "司森"),  # 平翹舌加前後鼻音
         ("程式設計", "岑四色計"),
-        ("能量", "棱亮"),  # n/l
+        ("南寧", "藍零"),  # n/l
         ("熱門", "樂門"),  # r/l
         ("柔軟", "樓卵"),
-        ("瑞芳", "瑞慌"),  # f/h
+        ("復發", "互花"),  # f/h
         ("反覆", "緩戶"),
+        ("翁生", "溫森"),  # 特例表裡的音節也算同一種口音
+        ("策略", "策列"),
     ],
 )
 def test_chinese_accent_shifts_every_syllable(term, heard):
@@ -122,6 +130,7 @@ def test_chinese_counts_tone_and_syllable_together():
 @pytest.mark.parametrize(
     "engine, term, aliases",
     [
+        (JapaneseEngine, "東京", ["橋", "端", "箸"]),
         (ChineseEngine, "起手式", ["棄醜式", "氣醜式"]),
         (EnglishEngine, "Kubernetes", ["blue", "blew"]),
     ],
@@ -130,3 +139,48 @@ def test_user_aliases_with_the_same_sound_are_all_kept(engine, term, aliases):
     corrector = engine().create_corrector({term: aliases})
     for alias in aliases:
         assert corrector.correct(f"說 {alias} 吧", mode="exact") == f"說 {term} 吧"
+
+
+@pytest.mark.parametrize("engine", [ChineseEngine, EnglishEngine, JapaneseEngine])
+def test_default_variant_cap_does_not_cut_user_aliases(engine):
+    aliases = [f"別名{i}" for i in range(35)]
+    corrector = engine(enable_surface_variants=False).create_corrector({"專有名詞": aliases})
+    kept = {item["term"] for item in corrector.search_index if item["is_alias"]}
+    assert kept == set(aliases)
+
+
+@pytest.mark.parametrize(
+    "term, text",
+    [
+        ("GPT-4", "GPT 很強"),
+        ("GPT-4", "GPT-3 很強"),
+        ("H2O", "HO is water"),
+        ("K8s", "ks test"),
+        ("C++", "我用 C# 寫"),
+        ("C#", "Option C"),
+    ],
+)
+def test_digits_and_symbols_are_part_of_the_name(term, text):
+    assert EnglishEngine().create_corrector([term]).correct(text) == text
+
+
+@pytest.mark.parametrize("term, heard", [("HTTP", "http"), ("GRPC", "gRPC"), ("HTTPS", "Https")])
+def test_long_acronyms_written_as_one_word(term, heard):
+    assert EnglishEngine().create_corrector([term]).correct(f"use {heard}") == f"use {term}"
+
+
+@pytest.mark.parametrize(
+    "term, heard", [("50嵐", "50藍"), ("101大樓", "101大婁"), ("85度", "85渡")]
+)
+def test_chinese_terms_with_digits(term, heard):
+    corrector = ChineseEngine().create_corrector([term])
+    assert corrector.correct(f"去{heard}吧") == f"去{term}吧"
+
+
+@pytest.mark.parametrize(
+    "term, heard",
+    [("Sonnet", "Sonic"), ("Redis", "Reduce"), ("PyTorch", "Fytorch"), ("Elasticsearch", "ElasticSarp")],
+)
+def test_english_accent_mishearings(term, heard):
+    """中文、印度口音的合成語音經 Whisper large-v3-turbo 轉出來的實際結果"""
+    assert EnglishEngine().create_corrector([term]).correct(f"我用 {heard} 做") == f"我用 {term} 做"

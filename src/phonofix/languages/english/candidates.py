@@ -28,7 +28,7 @@ from .types import EnglishCandidate, EnglishCandidateDraft, EnglishIndexItem
 # 一般單字要被當成縮寫的誤聽，發音得幾乎一樣：縮寫的 IPA 只是幾個字母名稱，很容易湊巧相近
 MAX_SPELLED_ERROR = 0.15
 
-_LETTER = re.compile(r"[A-Za-z]+")
+_LETTER = re.compile(r"[A-Za-z]")
 _DIGIT = re.compile(r"[0-9]")
 
 
@@ -143,7 +143,7 @@ def generate_fuzzy_candidate_drafts(
     # 相鄰 token 之間能不能算同一個詞；joined_until[i] 是從 i 起連續可接的最後一個 token
     joined_until = list(range(n))
     for i in range(n - 2, -1, -1):
-        if tokenizer.WINDOW_GAP_PATTERN.fullmatch(text[indices[i][1] : indices[i + 1][0]]):
+        if tokenizer.can_join(text, indices[i], indices[i + 1]):
             joined_until[i] = joined_until[i + 1]
 
     window_lengths = sorted([length for length in fuzzy_buckets.keys() if length <= n])
@@ -182,10 +182,10 @@ def generate_fuzzy_candidate_drafts(
             if not items:
                 continue
             original_text = text[start_char:end_char]
-            letters = "".join(_LETTER.findall(original_text)).lower()
-            if not letters:
+            if not _LETTER.search(original_text):
                 continue
-            has_digit = _DIGIT.search(original_text) is not None
+            spelling = indexing_ops.spelling_key(original_text)
+            digits = _DIGIT.findall(original_text)
             window_spelled = spoken_before[i + length] == spoken_before[i]
 
             for item in items:
@@ -195,13 +195,13 @@ def generate_fuzzy_candidate_drafts(
                 ):
                     continue
 
-                # 詞裡沒有數字就不能吃掉原文的數字（codex-1 不是 Codex 的誤聽）
-                if has_digit and not item["has_digit"]:
+                # 原文的數字不能被吃掉或換掉（codex-1 不是 Codex，GPT-3 不是 GPT-4）
+                if digits and digits != item["digits"]:
                     continue
 
                 if window_spelled:
                     # 使用者講的就是這幾個字母：只收「同樣的字母、寫法不同」（M C P、mcp → MCP）
-                    if letters != item["letters"]:
+                    if spelling != item["spelling"]:
                         continue
                     error_ratio = 0.0
                 else:

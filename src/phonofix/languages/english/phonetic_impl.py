@@ -18,17 +18,21 @@ from phonofix.core.phonetic_interface import PhoneticSystem
 
 from .config import EnglishPhoneticConfig
 
-_VOWELS = frozenset("aeiouɪɛæɑɔʌəɐʊɚɝ")
+_VOWELS = frozenset("aeiouɪɛæɑɔʌəɐʊɚɝɜᵻ")
 _WEAK = frozenset("jwh")
 
 
 @lru_cache(maxsize=1024)
 def _substitution_costs(a: str) -> dict[str, float]:
-    """音素 a 換成其他音素的成本：同音 0、同群組 0.3、母音互換 0.5；不在表裡的是 1"""
+    """音素 a 換成其他音素的成本：同音 0、同群組 0.3、母音互換或口音常見的互換 0.5；不在表裡的是 1"""
     costs = dict.fromkeys(_VOWELS, 0.5) if a in _VOWELS else {}
     for group in EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS:
         if a in group:
             costs.update(dict.fromkeys(group, 0.3))
+    for pair in EnglishPhoneticConfig.ACCENT_PHONEME_PAIRS:
+        if a in pair:
+            for b in pair:
+                costs[b] = min(costs.get(b, 1.0), 0.5)
     costs[a] = 0.0
     return costs
 
@@ -155,7 +159,7 @@ class EnglishPhoneticSystem(PhoneticSystem):
         檢查首音是否相容（作為額外保守門檻）。
 
         - 若首音差異過大，常代表完全不同詞彙，即使後續距離小也可能是誤命中
-        - 這裡使用 FUZZY_PHONEME_GROUPS 允許「首音同群組」的寬鬆匹配
+        - 首音同群組、或屬於口音常見的互換，都算相容
         """
         if not phonetic1 or not phonetic2:
             return True
@@ -163,14 +167,7 @@ class EnglishPhoneticSystem(PhoneticSystem):
         first1 = phonetic1[0]
         first2 = phonetic2[0]
 
-        if first1 == first2:
-            return True
-
-        for group in EnglishPhoneticConfig.FUZZY_PHONEME_GROUPS:
-            if first1 in group and first2 in group:
-                return True
-
-        return False
+        return _substitution_costs(first1).get(first2, 1.0) <= 0.5
 
     def get_tolerance(self, length: int) -> float:
         """
@@ -180,4 +177,6 @@ class EnglishPhoneticSystem(PhoneticSystem):
         - 短詞換掉一個子音就是另一個字（open / Opus），因此 tolerance 低
         - 真實誤聽的加權距離多落在 0.24 以下，0.25 以上幾乎都是不相干的單字
         """
-        return 0.15 if length <= 5 else 0.25
+        if length <= 3:
+            return 0.15
+        return 0.17 if length <= 5 else 0.25

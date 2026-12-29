@@ -152,16 +152,19 @@ class JapaneseEngine(CorrectorEngine):
         else:
             value = {"aliases": []}
 
-        merged_aliases = list(value.get("aliases", []))
+        user_aliases = [a for a in dict.fromkeys(value.get("aliases", [])) if a and a != term]
+        generated: List[str] = []
 
         if self._enable_surface_variants:
             max_variants = int(value.get("max_variants", 30) or 30)
             with self._log_timing(f"generate_variants({term})"):
                 fuzzy_variants = self._fuzzy_generator.generate_variants(term, max_variants=max_variants)
-            merged_aliases.extend(list(fuzzy_variants))
+            generated = self._filter_aliases_by_phonetic(list(fuzzy_variants), canonical=term)[:max_variants]
 
-        max_variants = int(value.get("max_variants", 30) or 30)
-        value["aliases"] = self._filter_aliases_by_phonetic(merged_aliases, canonical=term)[:max_variants]
+        # 去重與預設上限只管自動產生的變體，使用者列的同音別名不能被當成重複丟掉；
+        # 使用者明寫 max_variants 時才連自己的別名一起裁
+        aliases = user_aliases + [v for v in generated if v not in user_aliases]
+        value["aliases"] = aliases[: value["max_variants"]] if value.get("max_variants_explicit") else aliases
 
         if value["aliases"]:
             self._logger.debug(

@@ -170,8 +170,6 @@ class ChinesePhoneticUtils:
 
     def _find_accent_habits(self, segment, target):
         habit = self.config.SYLLABLE_HABITS.get(frozenset((segment, target)))
-        if habit is None and target in self.config.SPECIAL_SYLLABLE_MAP_UNIDIRECTIONAL.get(segment, ()):
-            habit = f"{segment}>{target}"
         if habit is not None:
             return (habit,)
 
@@ -179,16 +177,16 @@ class ChinesePhoneticUtils:
         init2, final2 = self.extract_initial_final(target)
         habits = []
         if init1 != init2:
-            habit = self.config.INITIAL_HABITS.get(frozenset((init1, init2)))
-            if habit is None:
-                return None
-            habits.append(habit)
+            habits.append(self.config.INITIAL_HABITS.get(frozenset((init1, init2))))
         if final1 != final2:
-            habit = self.config.FINAL_HABITS.get(frozenset((final1, final2)))
-            if habit is None:
-                return None
-            habits.append(habit)
-        return tuple(habits)
+            habits.append(self.config.FINAL_HABITS.get(frozenset((final1, final2))))
+        if None not in habits:
+            return tuple(habits)
+
+        # 拆不成聲母韻母規律的，才看逐音節的特例表；先查它會把同一種口音記成好幾種
+        if target in self.config.SPECIAL_SYLLABLE_MAP_UNIDIRECTIONAL.get(segment, ()):
+            return (f"{segment}>{target}",)
+        return None
 
     def check_special_syllable_match(self, pinyin1, pinyin2, bidirectional=False):
         """

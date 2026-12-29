@@ -189,7 +189,7 @@ class ChineseEngine(CorrectorEngine):
         # 去重與預設上限只管自動產生的變體，使用者列的同音別名不能被當成重複丟掉；
         # 使用者明寫 max_variants 時才連自己的別名一起裁
         aliases = user_aliases + [v for v in generated if v not in user_aliases]
-        value["aliases"] = aliases[: int(value["max_variants"])] if value.get("max_variants") else aliases
+        value["aliases"] = aliases[: value["max_variants"]] if value.get("max_variants_explicit") else aliases
 
         if value["aliases"]:
             self._logger.debug(

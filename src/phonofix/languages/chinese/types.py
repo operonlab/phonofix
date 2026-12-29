@@ -31,6 +31,7 @@ class ChineseIndexItem(TypedDict):
     pinyin_str: str
     pinyin_syllables: tuple[str, ...]
     tones: tuple[int, ...]
+    non_chinese: list[tuple[int, str]]
     initials: list[str]
     len: int
     is_mixed: bool

@@ -17,10 +17,10 @@ from typing import Any
 from .filters import (
     check_context_bonus,
     has_required_keyword,
-    is_pure_chinese,
     is_segment_protected,
     is_span_protected,
     is_valid_segment,
+    non_chinese_chars,
     should_exclude_by_context,
 )
 from .scoring import (
@@ -136,8 +136,8 @@ def process_fuzzy_match_draft(
         if error_ratio > threshold:
             return None
     else:
-        # 純中文詞不會是夾著英數字的片段聽錯來的
-        if not is_pure_chinese(original_segment):
+        # 漢字以外的字元要原樣對上：「50藍」可以是「50嵐」，「同時U」不會是「同事到」
+        if non_chinese_chars(original_segment) != item["non_chinese"]:
             return None
         syllable_error = calculate_syllable_error(
             utils=utils,
