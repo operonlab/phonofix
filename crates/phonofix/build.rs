@@ -9,6 +9,8 @@ fn main() {
         ("has_phrases", "pinyin_phrases.json"),
         ("has_cmu", "cmudict.dict"),
         ("has_gru", "gru.bin"),
+        ("has_ts", "ts_chars.txt"),
+        ("has_words", "jieba_dict.txt"),
     ] {
         println!("cargo::rustc-check-cfg=cfg({flag})");
         println!("cargo::rerun-if-changed=data/{file}");

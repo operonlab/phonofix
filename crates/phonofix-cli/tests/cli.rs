@@ -63,3 +63,51 @@ fn dictionary_errors() {
         }
     }
 }
+
+#[test]
+fn pinyin_stdin() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_phonofix"))
+        .args(["pinyin", "--json", "--term", "台北車站"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"wo3 zai4 tai1 bei3 che1 zhan4\n")
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success());
+    let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        result,
+        serde_json::json!({"text":"wo3 zai4 台北車站\n","changes":[{"start":2,"end":6,"original":"tai1 bei3 che1 zhan4","replacement":"台北車站","score":0.0625}]})
+    );
+}
+#[cfg(feature = "wordlist")]
+#[test]
+fn combined() {
+    let out = cli()
+        .args([
+            "--lang",
+            "auto",
+            "--term",
+            "Haiku",
+            "--term",
+            "通識",
+            "--term",
+            "失焦",
+            "--word-guard",
+            "--cross-script",
+            "🙂嗨酷、ハイク、同時處理、師焦、haiku",
+        ])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8(out.stdout).unwrap(),
+        "🙂Haiku、Haiku、同時處理、失焦、Haiku"
+    );
+}

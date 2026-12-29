@@ -155,7 +155,7 @@ fn bucket(c: char) -> Option<usize> {
     };
     GROUPS.iter().position(|g| g.contains(key))
 }
-fn cost(a: char, b: char) -> f64 {
+pub(super) fn cost(a: char, b: char) -> f64 {
     if a == b {
         0.0
     } else if GROUPS.iter().any(|g| g.contains(a) && g.contains(b)) {
@@ -179,7 +179,7 @@ fn gap(c: char) -> f64 {
         1.0
     }
 }
-fn weighted(a: &[char], b: &[char]) -> f64 {
+pub(super) fn weighted(a: &[char], b: &[char]) -> f64 {
     let mut row = vec![0.0; b.len() + 1];
     for (j, &y) in b.iter().enumerate() {
         row[j + 1] = row[j] + gap(y)
@@ -199,10 +199,10 @@ fn weighted(a: &[char], b: &[char]) -> f64 {
 }
 pub struct Sound {
     pub count: usize,
-    ipa: Vec<char>,
+    pub(super) ipa: Vec<char>,
     digits: String,
     spelling: String,
-    spelled: bool,
+    pub(super) spelled: bool,
     group: Option<usize>,
 }
 impl Sound {

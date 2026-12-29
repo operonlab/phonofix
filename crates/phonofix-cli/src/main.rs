@@ -20,20 +20,43 @@ enum Language {
 enum Cli {
     /// Correct text from a positional argument or standard input.
     Correct {
+        /// Select the dictionary language or detect it per term.
         #[arg(long, value_enum, default_value = "auto")]
         lang: Language,
-        #[arg(long, required_unless_present = "term")]
-        terms: Option<PathBuf>,
-        #[arg(long)]
-        term: Vec<String>,
+        /// Leave this exact phrase untouched (repeatable).
         #[arg(long)]
         protect: Vec<String>,
+        /// Apply literal aliases and conversions only.
         #[arg(long)]
         exact: bool,
+        /// Recover English terms from Chinese or katakana pronunciations.
         #[arg(long)]
-        json: bool,
-        text: Option<String>,
+        cross_script: bool,
+        /// Protect common Chinese words from phonetic edits.
+        #[arg(long)]
+        word_guard: bool,
+        #[command(flatten)]
+        input: Input,
     },
+    /// Replace whitespace-separated Mandarin syllables with dictionary terms.
+    Pinyin {
+        #[command(flatten)]
+        input: Input,
+    },
+}
+#[derive(clap::Args)]
+struct Input {
+    /// Load a JSON or YAML dictionary.
+    #[arg(long, required_unless_present = "term")]
+    terms: Option<PathBuf>,
+    /// Add a dictionary term (repeatable).
+    #[arg(long)]
+    term: Vec<String>,
+    /// Print the corrected text and changes as JSON.
+    #[arg(long)]
+    json: bool,
+    /// Read this text instead of standard input.
+    text: Option<String>,
 }
 fn read_dict(path: &Path) -> Result<Dictionary> {
     let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
@@ -104,15 +127,36 @@ fn compose(original: &str, first: Correction, second: Correction) -> Correction 
 }
 
 fn run() -> Result<()> {
-    let Cli::Correct {
-        lang,
-        terms,
-        term,
-        protect,
-        exact,
-        json,
-        text,
-    } = Cli::parse();
+    let (
+        Input {
+            terms,
+            term,
+            json,
+            text,
+        },
+        mode,
+    ) = match Cli::parse() {
+        Cli::Correct {
+            lang,
+            protect,
+            exact,
+            cross_script,
+            word_guard,
+            input,
+        } => (
+            input,
+            Some((
+                lang,
+                protect,
+                exact,
+                phonofix::Options {
+                    cross_script,
+                    word_guard,
+                },
+            )),
+        ),
+        Cli::Pinyin { input } => (input, None),
+    };
     let mut dict = if let Some(path) = terms {
         read_dict(&path).map_err(|e| format!("{}: {e}", path.display()))?
     } else {
@@ -136,25 +180,42 @@ fn run() -> Result<()> {
             s
         }
     };
-    let apply = |lang, dict, text: &str| {
-        Corrector::from_dict(lang, dict, &protect)?.correct_in_context(text, &input, exact)
+    let Some((lang, protect, exact, options)) = mode else {
+        let result = Corrector::from_dict(Lang::Zh, dict.split_languages().1, &[])?
+            .correct_pinyin(&input)?;
+        return print_result(json, &result.text, &result);
     };
+    let engine = |lang, dict| -> Result<Corrector> {
+        let mut c = Corrector::from_dict(lang, dict, &protect)?;
+        c.options = options;
+        Ok(c)
+    };
+    let apply =
+        |lang, dict, text: &str| engine(lang, dict)?.correct_in_context(text, &input, exact);
+    let joint = options.cross_script || dict.0.iter().any(|(_, c)| !c.convert.is_empty());
     let result = match lang {
         Language::En => apply(Lang::En, dict, &input)?,
         Language::Zh => apply(Lang::Zh, dict, &input)?,
         Language::Auto => {
             let (en, zh) = dict.split_languages();
-            let first = apply(Lang::En, en, &input)?;
-            let second = apply(Lang::Zh, zh, &first.text)?;
-            compose(&input, first, second)
+            if joint {
+                engine(Lang::En, en)?.correct_joint(&engine(Lang::Zh, zh)?, &input, exact)?
+            } else {
+                let first = apply(Lang::En, en, &input)?;
+                let second = apply(Lang::Zh, zh, &first.text)?;
+                compose(&input, first, second)
+            }
         }
     };
+    print_result(json, &result.text, &result)
+}
+fn print_result(json: bool, text: &str, result: &impl serde::Serialize) -> Result<()> {
     let mut stdout = io::stdout().lock();
     if json {
         serde_json::to_writer(&mut stdout, &result).map_err(|e| e.to_string())?;
         writeln!(stdout)
     } else {
-        stdout.write_all(result.text.as_bytes())
+        stdout.write_all(text.as_bytes())
     }
     .and_then(|_| stdout.flush())
     .map_err(|e| e.to_string())

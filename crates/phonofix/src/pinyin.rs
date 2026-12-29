@@ -67,8 +67,7 @@ pub(crate) fn han(c: char) -> bool {
 }
 
 pub fn pinyin(text: &str) -> Result<(Vec<String>, Vec<u8>)> {
-    static DATA: OnceLock<Result<Dict>> = OnceLock::new();
-    let dict = DATA.get_or_init(load).as_ref().map_err(Clone::clone)?;
+    let dict = data()?;
     let b = boundaries(text);
     let chars: Vec<_> = text.chars().collect();
     let mut i = 0;
@@ -100,4 +99,33 @@ pub fn pinyin(text: &str) -> Result<(Vec<String>, Vec<u8>)> {
         }
     }
     Ok(syllables.into_iter().unzip())
+}
+
+pub(super) fn parse(input: &str) -> Result<Vec<Option<(String, u8)>>> {
+    use std::collections::HashSet;
+    static VALID: OnceLock<HashSet<String>> = OnceLock::new();
+    let dict = data()?;
+    let valid = VALID.get_or_init(|| {
+        dict.chars
+            .values()
+            .chain(dict.phrases.values().flatten())
+            .map(|s| decode(s).0)
+            .collect()
+    });
+    Ok(input
+        .split_whitespace()
+        .map(|s| {
+            let (base, tone) = match s.as_bytes().last()? {
+                b @ b'1'..=b'5' => (&s[..s.len() - 1], b - b'0'),
+                _ => (s, 5),
+            };
+            let base = base.to_ascii_lowercase().replace('ü', "v");
+            valid.contains(&base).then_some((base, tone))
+        })
+        .collect())
+}
+
+fn data() -> Result<&'static Dict> {
+    static DATA: OnceLock<Result<Dict>> = OnceLock::new();
+    DATA.get_or_init(load).as_ref().map_err(Clone::clone)
 }

@@ -13,13 +13,22 @@ macro_rules! embedded {
     }};
 }
 
+mod cross;
 mod en;
 mod g2p;
 mod gru;
 mod pinyin;
+mod words;
 mod zh;
 pub use g2p::to_ipa;
 pub use pinyin::pinyin;
+pub use zh::{PinyinChange, PinyinCorrection};
+impl Config {
+    fn allowed(&self, lower: &str) -> bool {
+        (self.keywords.is_empty() || self.keywords.iter().any(|s| lower.contains(s)))
+            && !self.exclude_when.iter().any(|s| lower.contains(s))
+    }
+}
 pub type Result<T> = std::result::Result<T, String>;
 
 fn boundaries(s: &str) -> Vec<usize> {
@@ -36,6 +45,7 @@ pub enum Lang {
 #[derive(Default, Clone, Debug, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub convert: Vec<String>,
     pub aliases: Vec<String>,
     pub keywords: Vec<String>,
     pub exclude_when: Vec<String>,
@@ -105,7 +115,14 @@ enum Sound {
     Zh(zh::Sound),
     En(en::Sound),
 }
+#[derive(Clone, Copy, Default)]
+pub struct Options {
+    pub cross_script: bool,
+    pub word_guard: bool,
+}
 pub struct Corrector {
+    pub options: Options,
+    explicit: Vec<usize>,
     lang: Lang,
     dict: Dictionary,
     items: Vec<Item>,
@@ -124,6 +141,7 @@ impl Corrector {
         Self::from_dict(lang, Dictionary::parse(terms)?, &[])
     }
     pub fn from_dict(lang: Lang, mut dict: Dictionary, protect: &[String]) -> Result<Self> {
+        let mut explicit = vec![];
         let mut items = vec![];
         let mut protected = protect.to_vec();
         for (id, (term, cfg)) in dict.0.iter_mut().enumerate() {
@@ -138,6 +156,12 @@ impl Corrector {
                 *s = s.to_lowercase()
             }
             protected.push(term.clone());
+            explicit.push(cfg.aliases.len());
+            cfg.convert.retain(|s| !s.is_empty());
+            // A conversion-only entry must not introduce new homophone matches.
+            if !cfg.convert.is_empty() && cfg.aliases.is_empty() {
+                continue;
+            }
             match lang {
                 Lang::Zh => zh::expand(term, cfg)?,
                 Lang::En => en::expand(term, cfg)?,
@@ -168,6 +192,8 @@ impl Corrector {
             })
         });
         Ok(Self {
+            options: Options::default(),
+            explicit,
             lang,
             dict,
             items,
@@ -185,7 +211,35 @@ impl Corrector {
     }
     /// Scores candidates against the supplied context, using scalar positions in text.
     pub fn correct_in_context(&self, text: &str, context: &str, exact: bool) -> Result<Correction> {
+        Ok(self.scan(text, context, exact)?.finish())
+    }
+    /// Resolve overlapping candidates from both languages on the original input.
+    pub fn correct_joint(&self, other: &Self, text: &str, exact: bool) -> Result<Correction> {
+        let mut a = self.scan(text, text, exact)?;
+        let b = other.scan(text, text, exact)?;
+        for (x, y) in a.busy.iter_mut().zip(b.busy) {
+            *x |= y
+        }
+        a.conversions.extend(b.conversions);
+        a.changes.extend(b.changes);
+        Ok(a.finish())
+    }
+    fn scan<'a>(&'a self, text: &'a str, context: &'a str, exact: bool) -> Result<Scan<'a>> {
         let mut scan = Scan::new(self, text, context);
+        if (!exact
+            && ((self.lang == Lang::Zh && self.options.word_guard)
+                || (self.lang == Lang::En
+                    && self.options.cross_script
+                    && text.contains(pinyin::han))))
+            || self
+                .dict
+                .0
+                .iter()
+                .any(|(_, c)| c.convert.iter().any(|s| s.contains(pinyin::han)))
+        {
+            scan.tokens = words::segment(text)?;
+        }
+        words::convert(&mut scan)?;
         let words = if self.lang == Lang::En {
             en::words(text)
         } else {
@@ -206,7 +260,18 @@ impl Corrector {
         hits.sort_by_key(|&(end, len, _)| (end, len));
         for (end, Reverse(len), item) in hits {
             if match self.lang {
-                Lang::Zh => zh::valid(&item.alias),
+                Lang::Zh => {
+                    zh::valid(&item.alias)
+                        && (exact
+                            || !self.options.word_guard
+                            || !scan.tokens[end - len].guarded(end - len, end)
+                            || self.dict.0[item.id]
+                                .1
+                                .aliases
+                                .iter()
+                                .take(self.explicit[item.id])
+                                .any(|a| a == &item.alias))
+                }
                 Lang::En => edges.contains(&(end - len)) && edges.contains(&end),
             } {
                 scan.add(item, end - len, end, 0.0)
@@ -218,7 +283,10 @@ impl Corrector {
                 Lang::En => en::fuzzy(&mut scan, &self.items, &words)?,
             }
         }
-        Ok(scan.finish())
+        if !exact && self.lang == Lang::En && self.options.cross_script {
+            cross::find(&mut scan)?
+        }
+        Ok(scan)
     }
 }
 
@@ -229,6 +297,8 @@ struct Scan<'a> {
     context: &'a str,
     b: Vec<usize>,
     ctx: Vec<usize>,
+    tokens: Vec<words::Token>,
+    conversions: Vec<Change>,
     busy: Vec<bool>,
     allowed: Vec<bool>,
     best: HashMap<(usize, usize, usize), usize>,
@@ -241,10 +311,7 @@ impl<'a> Scan<'a> {
             .dict
             .0
             .iter()
-            .map(|(_, c)| {
-                (c.keywords.is_empty() || c.keywords.iter().any(|s| lower.contains(s)))
-                    && !c.exclude_when.iter().any(|s| lower.contains(s))
-            })
+            .map(|(_, c)| c.allowed(&lower))
             .collect();
         let b = boundaries(text);
         let mut busy = vec![false; b.len() - 1];
@@ -262,6 +329,8 @@ impl<'a> Scan<'a> {
             context,
             b,
             ctx: boundaries(context),
+            tokens: vec![],
+            conversions: vec![],
             busy,
             allowed,
             best: HashMap::new(),
@@ -324,12 +393,18 @@ impl<'a> Scan<'a> {
         }
     }
     fn finish(mut self) -> Correction {
-        self.changes.sort_by(|a, b| {
+        let rank = |a: &Change, b: &Change| {
             a.score
                 .partial_cmp(&b.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
                 .then((b.end - b.start).cmp(&(a.end - a.start)))
-        });
+        };
+        self.changes.sort_by(rank);
+        if !self.conversions.is_empty() {
+            self.conversions.sort_by(rank);
+            self.conversions.append(&mut self.changes);
+            self.changes = self.conversions;
+        }
         self.changes.retain_mut(|c| {
             let span = &mut self.busy[c.start..c.end];
             if span.contains(&true) {

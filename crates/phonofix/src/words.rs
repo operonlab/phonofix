@@ -1,0 +1,243 @@
+use super::*;
+use std::sync::OnceLock;
+
+type Map = HashMap<char, char>;
+fn table() -> Result<&'static Map> {
+    static DATA: OnceLock<Result<Map>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let mut map = Map::new();
+        let text =
+            std::str::from_utf8(embedded!(has_ts, "ts_chars.txt")?).map_err(|e| e.to_string())?;
+        for line in text
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        {
+            let mut fields = line.split_whitespace();
+            let mut next = || {
+                fields
+                    .next()
+                    .and_then(|s| s.parse::<char>().ok())
+                    .ok_or("invalid ts_chars.txt")
+            };
+            map.insert(next()?, next()?);
+        }
+        if map.is_empty() {
+            return Err("empty ts_chars.txt".into());
+        }
+        Ok(map)
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+fn fold(s: &str, map: &Map) -> String {
+    s.chars()
+        .map(|c| map.get(&c).copied().unwrap_or(c))
+        .collect()
+}
+
+struct Lexicon {
+    freq: HashMap<&'static str, u32>,
+    longest: usize,
+    log_total: f64,
+}
+#[cfg(not(feature = "wordlist"))]
+fn lexicon() -> Result<&'static Lexicon> {
+    Err("Chinese segmentation requires the wordlist feature".into())
+}
+#[cfg(feature = "wordlist")]
+fn lexicon() -> Result<&'static Lexicon> {
+    static DATA: OnceLock<Result<Lexicon>> = OnceLock::new();
+    DATA.get_or_init(|| {
+        let text = std::str::from_utf8(embedded!(has_words, "jieba_dict.txt")?)
+            .map_err(|e| e.to_string())?;
+        let mut freq = HashMap::new();
+        let mut total = 0u64;
+        let mut longest = 0;
+        for line in text.lines() {
+            let mut it = line.split_whitespace();
+            let word = it.next().ok_or("missing jieba word")?;
+            let f = it
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .filter(|&n| n > 0)
+                .ok_or("invalid jieba frequency")?;
+            total += u64::from(f);
+            longest = longest.max(word.chars().count());
+            freq.insert(word, f);
+        }
+        if total == 0 {
+            return Err("empty jieba_dict.txt".into());
+        }
+        Ok(Lexicon {
+            freq,
+            longest,
+            log_total: (total as f64).ln(),
+        })
+    })
+    .as_ref()
+    .map_err(Clone::clone)
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Token {
+    start: usize,
+    end: usize,
+    freq: u32,
+}
+impl Token {
+    pub fn multi(self) -> bool {
+        self.end - self.start >= 2 && self.freq > 0
+    }
+    pub fn guarded(self, start: usize, end: usize) -> bool {
+        self.multi() && self.freq >= 3 && self.start == start && self.end == end
+    }
+}
+
+pub fn segment(text: &str) -> Result<Vec<Token>> {
+    let lex = lexicon()?;
+    let s = fold(text, table()?);
+    let b = boundaries(&s);
+    let chars: Vec<_> = s.chars().collect();
+    let n = chars.len();
+    let mut dp = vec![0.; n + 1];
+    let mut route = vec![Token::default(); n];
+    for i in (0..n).rev() {
+        let mut best = f64::NEG_INFINITY;
+        if chars[i].is_ascii_alphanumeric() {
+            let end = if i + 1 < n && chars[i + 1].is_ascii_alphanumeric() {
+                route[i + 1].end
+            } else {
+                i + 1
+            };
+            route[i] = Token {
+                start: i,
+                end,
+                freq: 0,
+            };
+            dp[i] = dp[end] - lex.log_total;
+            continue;
+        }
+        for j in i + 1..=n.min(i + lex.longest) {
+            if j > i + 1 && !pinyin::han(chars[j - 1]) {
+                break;
+            }
+            let freq = lex.freq.get(&s[b[i]..b[j]]).copied().unwrap_or(0);
+            if freq == 0 {
+                continue;
+            }
+            let score = (freq as f64).ln() - lex.log_total + dp[j];
+            if score >= best {
+                best = score;
+                route[i] = Token {
+                    start: i,
+                    end: j,
+                    freq,
+                };
+            }
+        }
+        // Jieba falls back to a single unknown character only for an empty DAG row.
+        if best == f64::NEG_INFINITY {
+            route[i] = Token {
+                start: i,
+                end: i + 1,
+                freq: 0,
+            };
+            best = dp[i + 1] - lex.log_total;
+        }
+        dp[i] = best;
+    }
+    let mut i = 0;
+    while i < n {
+        let token = route[i];
+        route[i..token.end].fill(token);
+        i = token.end;
+    }
+    Ok(route)
+}
+
+pub fn convert(scan: &mut Scan) -> Result<()> {
+    let engine = scan.engine;
+    if !engine.dict.0.iter().any(|(_, c)| !c.convert.is_empty()) {
+        return Ok(());
+    }
+    let map = table()?;
+    let folded = fold(scan.text, map).to_ascii_lowercase();
+    let b = boundaries(&folded);
+    let chars: Vec<_> = folded.chars().collect();
+    let mut protected = scan.busy.clone();
+    for (term, _) in &engine.dict.0 {
+        if !term.contains(pinyin::han) {
+            continue;
+        }
+        let key = fold(term, map);
+        for (i, &offset) in b.iter().enumerate() {
+            if folded[offset..].starts_with(&key) {
+                protected[i..i + term.chars().count()].fill(true)
+            }
+        }
+    }
+    for (id, (term, cfg)) in engine.dict.0.iter().enumerate() {
+        if !scan.allowed[id] {
+            continue;
+        }
+        for source in cfg.convert.iter().filter(|s| !s.is_empty()) {
+            let key = fold(source, map).to_ascii_lowercase();
+            let len = key.chars().count();
+            for (i, &offset) in b.iter().enumerate() {
+                if !folded[offset..].starts_with(&key) {
+                    continue;
+                }
+                let j = i + len;
+                if protected[i..j].contains(&true)
+                    || (chars[i].is_ascii_alphanumeric()
+                        && i > 0
+                        && chars[i - 1].is_ascii_alphanumeric())
+                    || (chars[j - 1].is_ascii_alphanumeric()
+                        && chars.get(j).is_some_and(char::is_ascii_alphanumeric))
+                {
+                    continue;
+                }
+                if source.contains(pinyin::han) {
+                    let first = scan.tokens[i];
+                    let last = scan.tokens[j - 1];
+                    if !(i == first.start && j == last.end || len >= 2 && first.start == last.start)
+                    {
+                        continue;
+                    }
+                }
+                scan.conversions.push(Change {
+                    start: i,
+                    end: j,
+                    original: scan.text[scan.b[i]..scan.b[j]].into(),
+                    replacement: term.clone(),
+                    alias: source.clone(),
+                    score: -cfg.weight - scan.bonus(cfg, i, j),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "wordlist"))]
+mod tests {
+    use super::*;
+    #[test]
+    fn dag() {
+        let t = segment("研究生命起源A1b2").unwrap();
+        assert_eq!(
+            t.iter().map(|x| x.end).collect::<Vec<_>>(),
+            [2, 2, 4, 4, 6, 6, 10, 10, 10, 10]
+        );
+        for (freq, expected) in [(2, false), (3, true)] {
+            let token = Token {
+                start: 2,
+                end: 5,
+                freq,
+            };
+            assert_eq!(token.guarded(2, 5), expected);
+            assert!(!token.guarded(2, 4));
+            assert!(!token.guarded(3, 5));
+        }
+    }
+}

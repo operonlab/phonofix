@@ -104,7 +104,7 @@ pub fn valid(s: &str) -> bool {
     s.chars()
         .all(|c| c.is_ascii_alphanumeric() || ('一'..='鿿').contains(&c))
 }
-fn split(s: &str) -> (&str, &str) {
+pub(super) fn split(s: &str) -> (&str, &str) {
     for i in [
         "zh", "ch", "sh", "b", "p", "m", "f", "d", "t", "n", "l", "g", "k", "h", "j", "q", "x",
         "z", "c", "s", "r", "y", "w",
@@ -160,9 +160,12 @@ pub struct Sound {
 impl Sound {
     pub fn new(s: &str) -> Result<Self> {
         let (syllables, tones) = pinyin(s)?;
+        Ok(Self::from_parts(s, syllables, tones))
+    }
+    fn from_parts(s: &str, syllables: Vec<String>, tones: Vec<u8>) -> Self {
         let key = syllables.concat().to_lowercase();
         let first = syllables.first().map(String::as_str).unwrap_or_default();
-        let init = if s.starts_with(pinyin::han) {
+        let init = if s.is_empty() || s.starts_with(pinyin::han) {
             match first {
                 "n" | "m" | "ng" => "",
                 _ => split(first).0,
@@ -176,14 +179,14 @@ impl Sound {
             .enumerate()
             .filter(|(_, c)| !('一'..='鿿').contains(c))
             .collect();
-        Ok(Self {
+        Self {
             syllables,
             tones,
             key,
             bucket,
             other,
             mixed: s.bytes().any(|b| b.is_ascii_alphabetic()),
-        })
+        }
     }
     fn mixed_error(&self, t: &Self, len: usize) -> f64 {
         let (x, y) = (self.key.as_str(), t.key.as_str());
@@ -272,7 +275,9 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item]) -> Result<()> {
                 continue;
             }
             let s = &scan.text[scan.b[start]..scan.b[end]];
-            if !valid(s) {
+            if !valid(s)
+                || (scan.engine.options.word_guard && scan.tokens[start].guarded(start, end))
+            {
                 continue;
             }
             let sample = Sound::new(s)?;
@@ -287,4 +292,91 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[derive(Serialize, Debug)]
+pub struct PinyinChange {
+    /// Half-open syllable indices.
+    pub start: usize,
+    pub end: usize,
+    pub original: String,
+    pub replacement: String,
+    pub score: f64,
+}
+#[derive(Serialize, Debug)]
+pub struct PinyinCorrection {
+    pub text: String,
+    pub changes: Vec<PinyinChange>,
+}
+impl Corrector {
+    pub fn correct_pinyin(&self, input: &str) -> Result<PinyinCorrection> {
+        if self.lang != Lang::Zh {
+            return Err("pinyin requires a Chinese dictionary".into());
+        }
+        let syllables = pinyin::parse(input)?;
+        let lower = input.to_lowercase();
+        let mut offsets = vec![];
+        let mut pos = 0;
+        for s in input.split_whitespace() {
+            pos += input[pos..].len() - input[pos..].trim_start().len();
+            offsets.push((pos, pos + s.len()));
+            pos += s.len();
+        }
+        let mut changes = vec![];
+        for group in self.items.chunk_by(|a, b| a.len == b.len) {
+            let n = group[0].len;
+            for (start, window) in syllables.windows(n).enumerate() {
+                let Some(parts) = window.iter().cloned().collect::<Option<Vec<_>>>() else {
+                    continue;
+                };
+                let (sounds, tones): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
+                let sample = Sound::from_parts("", sounds, tones);
+                for item in group {
+                    let super::Sound::Zh(target) = &item.sound else {
+                        continue;
+                    };
+                    let (term, cfg) = &self.dict.0[item.id];
+                    if !term.chars().all(pinyin::han)
+                        || !item.alias.chars().all(pinyin::han)
+                        || !cfg.allowed(&lower)
+                    {
+                        continue;
+                    }
+                    if let Some(error) = sample.error(target, n) {
+                        changes.push(PinyinChange {
+                            start,
+                            end: start + n,
+                            original: input[offsets[start].0..offsets[start + n - 1].1].into(),
+                            replacement: term.clone(),
+                            score: error - cfg.weight,
+                        });
+                    }
+                }
+            }
+        }
+        changes.sort_by(|a, b| {
+            (b.end - b.start)
+                .cmp(&(a.end - a.start))
+                .then(a.score.total_cmp(&b.score))
+        });
+        let mut busy = vec![false; offsets.len()];
+        changes.retain(|c| {
+            let span = &mut busy[c.start..c.end];
+            if span.contains(&true) {
+                return false;
+            }
+            span.fill(true);
+            true
+        });
+        changes.sort_by_key(|c| c.start);
+        let mut text = String::new();
+        let mut last = 0;
+        for c in &changes {
+            text.push_str(&input[last..offsets[c.start].0]);
+            text.push_str(&c.replacement);
+            last = offsets[c.end - 1].1;
+        }
+        text.push_str(&input[last..]);
+        Ok(PinyinCorrection { text, changes })
+    }
 }
