@@ -125,7 +125,7 @@ the text in paragraphs when one part should not affect another.
 | `--stream` | Use for live captions when keywords only need the current line. |
 | `--out-dir DIR FILE…` | Use for several transcripts that share a dictionary and need separate outputs. |
 | `--cross-script` | English terms come back as Chinese characters or katakana. Off by default |
-| `--word-guard` | Short Chinese terms hit ordinary words (通識 hits 同時). Off by default |
+| `--word-guard` | Short terms hit ordinary words (通識 hits 同時, Typeless hits types). Leaves common Chinese words and single lowercase English dictionary words alone; exact aliases, `convert`, case fixes, multi-word spans and capitalized words still apply. Off by default |
 | `--exact` | Text a person wrote, or TTS pre-processing: literal aliases and conversions only |
 | `--lang zh` / `en` / `ja` / `ko` | One language only; the default `auto` routes each term across all four languages |
 

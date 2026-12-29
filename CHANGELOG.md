@@ -24,6 +24,16 @@ This project follows Semantic Versioning (SemVer).
 
 - `run_suite`, `run_scenario`, `check_ci_thresholds` and the suite constants of `phonofix.bench.runner`. They timed fakes against absolute ops/sec; nothing outside their own tests used them.
 
+## [cli-0.2.1] - 2026-12-30
+
+### Fixed
+
+- Punctuation after an English word was dropped when the word was corrected: `mcp...` became `MCP`, `soonet!` became `Sonnet`. It now stays (`MCP...`, `Sonnet!`). Names that end in it, such as `C++`, `C#` and `Yahoo!`, are matched as before.
+
+### Changed
+
+- `--word-guard` also covers English: a single lowercase word that is ordinary English (`types`, `opens`, `section`) is no longer replaced because it sounds like a term. Listed aliases, `convert`, a change of case only, capitalized words and phrases of several words are still corrected.
+
 ## [cli-0.2.0] - 2026-12-30
 
 ### Added

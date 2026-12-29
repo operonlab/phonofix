@@ -1,4 +1,8 @@
-use super::{Config, Item, Result, Scan, g2p::camel, to_ipa};
+use super::{
+    Config, Item, Result, Scan,
+    g2p::{camel, known},
+    to_ipa,
+};
 use std::collections::{HashMap, HashSet};
 
 pub fn expand(term: &str, cfg: &mut Config) -> Result<()> {
@@ -462,6 +466,22 @@ fn share_prefixes(entries: &mut [Entry]) {
             .count();
     }
 }
+fn trim_trailing_punct<'a>(raw: &'a str, target: &str) -> (&'a str, usize) {
+    const PUNCT: [char; 4] = ['+', '#', '.', '!'];
+    let tail = &raw[raw.trim_end_matches(PUNCT).len()..];
+    if tail.is_empty() {
+        return (raw, 0);
+    }
+    let target_tail = &target[target.trim_end_matches(PUNCT).len()..];
+    // Preserve trailing word-joining punctuation unless the target ends with it.
+    let keep = if tail.starts_with(target_tail) {
+        tail.len() - target_tail.len()
+    } else {
+        tail.len()
+    };
+    (&raw[..raw.len() - keep], keep)
+}
+
 pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
     #[derive(Default)]
     struct Bucket<'a> {
@@ -511,6 +531,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
             phones.insert(w.raw, w.phones()?);
         }
     }
+    let guard = scan.engine.options.word_guard;
     // Only complete words can start or end a candidate, even for split acronyms.
     let mut matches = vec![];
     let mut ipa = String::new();
@@ -590,10 +611,26 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
                             e
                         }
                     };
+                    let target = &scan.engine.dict.0[t.item.id].0;
+                    let dotted_acronym = i < j && words[i..=j].iter().all(Word::dotted);
+                    let (trimmed, keep) = if dotted_acronym {
+                        (raw, 0)
+                    } else {
+                        trim_trailing_punct(raw, target)
+                    };
+                    // Only single lowercase CMUdict words are blocked; case fixes still apply.
+                    if guard
+                        && i == j
+                        && !trimmed.eq_ignore_ascii_case(target)
+                        && trimmed.bytes().all(|b| !b.is_ascii_uppercase())
+                        && known(trimmed)?
+                    {
+                        continue;
+                    }
                     matches.push((
                         (count, i, j, pass, t.order),
                         first.start,
-                        w.end,
+                        w.end - keep,
                         t.item,
                         error,
                     ))

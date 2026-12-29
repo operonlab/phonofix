@@ -108,3 +108,118 @@ fn equally_close_japanese_terms_resolve_in_dictionary_order() {
         }
     }
 }
+
+#[test]
+fn english_preserves_unmatched_trailing_punctuation() {
+    let cases = [
+        (json!(["MCP"]), "看 mcp... 這些", "看 MCP... 這些", "mcp"),
+        (
+            json!(["Sonnet"]),
+            "用 sonnet! 好",
+            "用 Sonnet! 好",
+            "sonnet",
+        ),
+        (
+            json!(["Sonnet"]),
+            "用 soonet. 好",
+            "用 Sonnet. 好",
+            "soonet",
+        ),
+        (
+            json!(["Sonnet"]),
+            "用 sonnet+ 做",
+            "用 Sonnet+ 做",
+            "sonnet",
+        ),
+        (
+            json!(["Claude Code"]),
+            "use cloud code... now",
+            "use Claude Code... now",
+            "cloud code",
+        ),
+        (json!(["C++"]), "use c++.", "use C++.", "c++"),
+        (json!(["C++"]), "use c++", "use C++", "c++"),
+        (json!(["C#"]), "use c#", "use C#", "c#"),
+        (
+            json!(["Node.js"]),
+            "use node.js。",
+            "use Node.js。",
+            "node.js",
+        ),
+        (json!(["Go!"]), "go!", "Go!", "go!"),
+        (json!(["Yahoo!"]), "yahoo!", "Yahoo!", "yahoo!"),
+    ];
+    for (terms, input, want, orig) in cases {
+        let c = Corrector::new(Lang::En, terms).unwrap();
+        let res = c.correct_with_changes(input, false).unwrap();
+        assert_eq!(res.text, want, "input={input}");
+        assert_eq!(res.changes.len(), 1, "input={input}");
+        let ch = &res.changes[0];
+        assert_eq!(ch.original, orig, "input={input}");
+        assert_eq!(&input[ch.start..ch.end], orig, "input={input}");
+    }
+
+    let c = Corrector::new(Lang::En, json!(["C"])).unwrap();
+    assert_eq!(c.correct("c++ and c#").unwrap(), "c++ and c#");
+}
+
+#[test]
+fn english_word_guard_skips_lowercase_cmudict_single_words() {
+    let dict = Dictionary::parse(json!({
+        "Typeless": [],
+        "Opus": [],
+        "session": [],
+        "Sonnet": [],
+        "MCP": [],
+        "same page": [],
+        "Claude Code": [],
+        "Codex": [],
+        "AliasTarget": ["types"],
+        "ConvertTarget": {"convert": ["opens"]},
+    }))
+    .unwrap();
+
+    let mut plain = Corrector::from_dict(Lang::En, dict.clone(), &[]).unwrap();
+    plain.options.word_guard = false;
+    assert_eq!(
+        plain
+            .correct("types opens section sonnet mcp send page cloud code Sonic Kodak")
+            .unwrap(),
+        "AliasTarget ConvertTarget session Sonnet MCP same page Claude Code Sonnet Codex"
+    );
+
+    let mut guarded = Corrector::from_dict(Lang::En, dict, &[]).unwrap();
+    guarded.options.word_guard = true;
+    assert_eq!(
+        guarded
+            .correct("types opens section sonnet mcp send page cloud code Sonic Kodak")
+            .unwrap(),
+        "AliasTarget ConvertTarget section Sonnet MCP same page Claude Code Sonnet Codex"
+    );
+
+    let fuzzy_dict = Dictionary::parse(json!({
+        "Typeless": [],
+        "Opus": [],
+        "session": [],
+        "Sonnet": [],
+        "MCP": [],
+        "same page": [],
+        "Claude Code": [],
+        "Codex": [],
+    }))
+    .unwrap();
+    let mut unguarded = Corrector::from_dict(Lang::En, fuzzy_dict.clone(), &[]).unwrap();
+    unguarded.options.word_guard = false;
+    assert_eq!(unguarded.correct("types").unwrap(), "Typeless");
+    assert_eq!(unguarded.correct("opens").unwrap(), "Opus");
+    assert_eq!(unguarded.correct("section").unwrap(), "session");
+
+    let mut guarded = Corrector::from_dict(Lang::En, fuzzy_dict, &[]).unwrap();
+    guarded.options.word_guard = true;
+    assert_eq!(
+        guarded
+            .correct("types types. opens section sonnet. mcp send page cloud code Sonic Kodak")
+            .unwrap(),
+        "types types. opens section Sonnet. MCP same page Claude Code Sonnet Codex"
+    );
+}

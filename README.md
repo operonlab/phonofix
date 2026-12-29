@@ -44,7 +44,7 @@
 | Languages | Chinese, English, Japanese, Korean | Chinese, English, Japanese |
 | Needs | nothing; one executable | Python 3.10+, espeak-ng for English |
 | Word conversion, cross-script matching, pinyin input | yes | no |
-| Status | 0.2.0, on Homebrew and GitHub Releases | on PyPI, fixes only |
+| Status | 0.2.1, on Homebrew and GitHub Releases | on PyPI, fixes only |
 
 The rest of this README describes the Python package.
 
@@ -54,7 +54,7 @@ The rest of this README describes the Python package.
 brew install operonlab/tap/phonofix
 ```
 
-Windows, or without Homebrew: download the archive for your system from [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.2.0). From source: `cargo install --path crates/phonofix-cli`.
+Windows, or without Homebrew: download the archive for your system from [Releases](https://github.com/operonlab/phonofix/releases/tag/cli-v0.2.1). From source: `cargo install --path crates/phonofix-cli`.
 
 You supply the terms; phonofix ships no dictionary. Write the correct spelling, not the mistakes:
 
@@ -88,7 +88,7 @@ Japanese and Korean terms go in the same file. Japanese names need their reading
 | `--force` | Replace existing batch outputs. Input files and duplicate names are always rejected |
 | `--json` | Print every change with its byte range and score |
 | `--cross-script` | Recover English heard as Chinese characters or katakana (嗨酷 → Haiku) |
-| `--word-guard` | Leave ordinary Chinese words alone |
+| `--word-guard` | Leave ordinary Chinese words and single lowercase English dictionary words alone |
 | `--exact` | Literal aliases and conversions only |
 
 `phonofix pinyin` takes numbered syllables, such as the output of [bopomofo-fix](https://github.com/operonlab/bopomofo-fix). Guide for AI agents: [docs/agent/SKILL.md](docs/agent/SKILL.md).

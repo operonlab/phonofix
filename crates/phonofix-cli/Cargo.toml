@@ -1,6 +1,6 @@
 [package]
 name = "phonofix-cli"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 description = "Command-line tool for phonetic correction of Chinese, English, Japanese, and Korean transcripts"
 repository = "https://github.com/operonlab/phonofix"

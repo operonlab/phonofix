@@ -111,6 +111,57 @@ fn combined() {
         "🙂Haiku、Haiku、同時處理、失焦、Haiku"
     );
 }
+
+#[test]
+fn trailing_punct_and_english_word_guard_across_modes() {
+    let args = [
+        "--lang",
+        "auto",
+        "--jobs",
+        "2",
+        "--term",
+        "MCP",
+        "--term",
+        "Sonnet",
+        "--term",
+        "Typeless",
+        "--word-guard",
+        "看 mcp... 用 sonnet! 用 soonet. 用 sonnet+ 和 types\n",
+    ];
+    let want = "看 MCP... 用 Sonnet! 用 Sonnet. 用 Sonnet+ 和 types\n";
+    let out = cli().args(args).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want);
+
+    let mut child = cli()
+        .args([
+            "--lang",
+            "auto",
+            "--jobs",
+            "2",
+            "--stream",
+            "--term",
+            "MCP",
+            "--term",
+            "Sonnet",
+            "--term",
+            "Typeless",
+            "--word-guard",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all("看 mcp... 用 sonnet! 用 soonet. 用 sonnet+ 和 types\n".as_bytes())
+        .unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want);
+}
 fn check(args: &[&str], want: &str) {
     let out = cli().args(args).output().unwrap();
     assert!(out.status.success(), "{out:?}");

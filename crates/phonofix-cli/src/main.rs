@@ -48,7 +48,7 @@ struct Correct {
     /// Recover English terms from Chinese or katakana pronunciations.
     #[arg(long)]
     cross_script: bool,
-    /// Protect common Chinese words from phonetic edits.
+    /// Protect common Chinese and lowercase English words from phonetic edits.
     #[arg(long)]
     word_guard: bool,
     /// Limit workers across files and within each file.

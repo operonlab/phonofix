@@ -3,6 +3,6 @@ members = ["crates/phonofix", "crates/phonofix-cli"]
 resolver = "3"
 
 [workspace.dependencies]
-phonofix = { path = "crates/phonofix", version = "0.2.0", default-features = false }
+phonofix = { path = "crates/phonofix", version = "0.2.1", default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

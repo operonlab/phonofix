@@ -201,9 +201,18 @@ fn digit(c: char) -> Option<usize> {
     let v = n - ZEROES[i];
     (v < 10).then_some(v as usize)
 }
-pub fn to_ipa(text: &str) -> Result<String> {
+fn dict() -> Result<&'static Dict> {
     static DICT: OnceLock<Result<Dict>> = OnceLock::new();
-    let d = DICT.get_or_init(load).as_ref().map_err(Clone::clone)?;
+    DICT.get_or_init(load).as_ref().map_err(Clone::clone)
+}
+
+/// Whether the pronunciation dictionary lists this lowercase word.
+pub(crate) fn known(word: &str) -> Result<bool> {
+    Ok(dict()?.get(word).is_some())
+}
+
+pub fn to_ipa(text: &str) -> Result<String> {
+    let d = dict()?;
     let mut out = String::new();
     let mut letters = String::new();
     for ch in text.chars().chain([' ']) {
