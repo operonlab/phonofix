@@ -460,3 +460,27 @@ fn review_unicode_convert() {
     assert_eq!(r.text, "İ color");
     assert_eq!(r.changes[0].start, 3);
 }
+#[cfg(feature = "wordlist")]
+#[test]
+fn short_forms() {
+    let c = Corrector::new(
+        Lang::Zh,
+        json!({
+            "台北車站":{"convert":["北車"]},
+            "永和豆漿":{"convert":["永豆","勇鬥"],"keywords":["吃","喝","早餐"]},
+            "勇者鬥惡龍":{"convert":["勇鬥","永豆"],"keywords":["玩","遊戲","破關"]}
+        }),
+    )
+    .unwrap();
+    for (input, expected) in [
+        ("我在北車等你", "我在台北車站等你"),
+        ("我在被車撞", "我在被車撞"),
+        ("東北車站", "東北車站"),
+        ("早餐去吃勇鬥", "早餐去吃永和豆漿"),
+        ("昨天玩永豆", "昨天玩勇者鬥惡龍"),
+        ("一邊玩勇鬥一邊吃永豆", "一邊玩勇者鬥惡龍一邊吃永和豆漿"),
+        ("永豆很讚", "永豆很讚"),
+    ] {
+        assert_eq!(c.correct(input).unwrap(), expected);
+    }
+}

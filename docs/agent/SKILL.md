@@ -60,12 +60,26 @@ dictionary, so the first job is always: which names and terms matter here?
 |---|---|
 | Fix a misheard name, whatever way it was misheard | the term alone |
 | A brand whose spelling does not tell its sound (Nginx, Postgres), or an acronym heard as another | `aliases`: how it sounds or what was heard |
-| Swap one word for another, no sound involved | `convert` |
+| Swap one word for another, no sound involved: regional wording, short forms (北車→台北車站) | `convert` |
 | Only when some word is present / never when it is | `keywords` / `exclude_when` |
 
 Regional wording belongs in `convert`. As an alias it also drags in words that
 merely sound alike (支持→支援 would turn 資源 into 支援). A word inside a longer
 word is left alone (支持率, 小程序): add the longer word as its own entry.
+
+Short forms belong there too. As an alias, 北車 also matches 被車 by sound and cuts
+into 東北車站. When one short form can mean several things, list it under each and
+let `keywords` decide; the nearest keyword wins, and with none the text stays:
+
+```json
+{
+  "台北車站": {"convert": ["北車"]},
+  "永和豆漿": {"convert": ["永豆", "勇鬥"], "keywords": ["吃", "喝", "早餐"]},
+  "勇者鬥惡龍": {"convert": ["勇鬥", "永豆"], "keywords": ["玩", "遊戲", "破關"]}
+}
+```
+
+永豆 and 勇鬥 sound the same, so recognition may write either; list both.
 
 `keywords` and `exclude_when` look at the whole input, not the sentence. Pass
 the text in paragraphs when one part should not affect another.
