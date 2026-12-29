@@ -304,6 +304,7 @@ mod imp {
     use lindera::segmenter::Segmenter;
     use std::borrow::Cow;
     use std::collections::HashMap;
+    use std::rc::Rc;
     use std::sync::OnceLock;
 
     pub fn ensure_available() -> Result<()> {
@@ -2009,6 +2010,47 @@ mod imp {
         Ok(())
     }
 
+    type Analysis = Rc<(Vec<usize>, Vec<JaToken>)>;
+
+    /// Morphological analyses of the short strings the residual rules compare.
+    /// Near-identical terms ask about the same few strings for every candidate.
+    #[derive(Default)]
+    struct Memo {
+        tokens: HashMap<String, Analysis>,
+        morae: HashMap<String, Rc<Vec<Mora>>>,
+    }
+
+    impl Memo {
+        // Keeps memory flat on very long inputs.
+        const MAX: usize = 1 << 14;
+
+        fn tokenize(&mut self, s: &str) -> Result<Analysis> {
+            if let Some(hit) = self.tokens.get(s) {
+                return Ok(hit.clone());
+            }
+            let b = boundaries(s);
+            let toks = tokenize(s, &b)?;
+            let value = Rc::new((b, toks));
+            if self.tokens.len() >= Self::MAX {
+                self.tokens.clear();
+            }
+            self.tokens.insert(s.to_owned(), value.clone());
+            Ok(value)
+        }
+
+        fn morae(&mut self, s: &str) -> Result<Rc<Vec<Mora>>> {
+            if let Some(hit) = self.morae.get(s) {
+                return Ok(hit.clone());
+            }
+            let value = Rc::new(text_to_morae(s)?);
+            if self.morae.len() >= Self::MAX {
+                self.morae.clear();
+            }
+            self.morae.insert(s.to_owned(), value.clone());
+            Ok(value)
+        }
+    }
+
     fn residual_tolerance(rem_len: usize, tol_scale: f64) -> f64 {
         match rem_len {
             0 => -1.0,
@@ -2079,6 +2121,7 @@ mod imp {
         prefix_opts: &[Vec<Mora>],
         suffix_opts: &[Vec<Mora>],
         target_rem_str: &str,
+        memo: &mut Memo,
     ) -> Result<Vec<Vec<Mora>>> {
         let mut out = Vec::new();
         let has_pre = !prefix_opts.is_empty();
@@ -2114,9 +2157,9 @@ mod imp {
             }
         }
         if out.is_empty() {
-            let m = text_to_morae(target_rem_str)?;
+            let m = memo.morae(target_rem_str)?;
             if !m.is_empty() {
-                out.push(m);
+                out.push(m.to_vec());
             }
         }
         Ok(out)
@@ -2136,6 +2179,7 @@ mod imp {
         best_end: usize,
         sound: &Sound,
         aux_row: &mut Vec<f64>,
+        memo: &mut Memo,
     ) -> Result<bool> {
         let win_start_byte = norm_b[tokens[i].start];
         let win_end_byte = norm_b[best_end];
@@ -2197,7 +2241,7 @@ mod imp {
                 None => vec![],
             };
             let target_rems =
-                derive_target_residuals(sound, &prefix_opts, &suffix_opts, target_rem_str)?;
+                derive_target_residuals(sound, &prefix_opts, &suffix_opts, target_rem_str, memo)?;
             if target_rems.is_empty() {
                 return Ok(false);
             }
@@ -2305,8 +2349,8 @@ mod imp {
             }
             let win_plain: Vec<Mora> = win_morae.iter().map(|s| s.mora).collect();
 
-            let tb = boundaries(target_surf);
-            let t_toks = tokenize(target_surf, &tb)?;
+            let analysis = memo.tokenize(target_surf)?;
+            let (tb, t_toks) = &*analysis;
             if t_toks.len() >= 2 {
                 // Prefix of target tokens shared with window
                 let mut split_pre: Option<usize> = None;
@@ -2332,6 +2376,7 @@ mod imp {
                         &collect_segment_mora_options(&t_toks[..=p]),
                         &[],
                         aux_row,
+                        memo,
                     );
                 }
                 // Suffix of target tokens shared with window
@@ -2359,6 +2404,7 @@ mod imp {
                         &[],
                         &collect_segment_mora_options(&t_toks[s..]),
                         aux_row,
+                        memo,
                     );
                 }
             }
@@ -2383,9 +2429,7 @@ mod imp {
                 if pre.chars().filter(|&c| pinyin::han(c)).count() < 2 {
                     break;
                 }
-                let pb = boundaries(pre);
-                let p_toks = tokenize(pre, &pb)?;
-                let pre_opts = collect_segment_mora_options(&p_toks);
+                let pre_opts = collect_segment_mora_options(&memo.tokenize(pre)?.1);
                 let aligns = pre_opts.iter().any(|p| {
                     !p.is_empty()
                         && p.len() < win_plain.len()
@@ -2405,6 +2449,7 @@ mod imp {
                         &pre_opts,
                         &[],
                         aux_row,
+                        memo,
                     );
                 }
             }
@@ -2425,9 +2470,7 @@ mod imp {
                 if suf.chars().filter(|&c| pinyin::han(c)).count() < 2 {
                     break;
                 }
-                let sb = boundaries(suf);
-                let s_toks = tokenize(suf, &sb)?;
-                let suf_opts = collect_segment_mora_options(&s_toks);
+                let suf_opts = collect_segment_mora_options(&memo.tokenize(suf)?.1);
                 let aligns = suf_opts.iter().any(|s| {
                     !s.is_empty()
                         && s.len() < win_plain.len()
@@ -2447,6 +2490,7 @@ mod imp {
                         &[],
                         &suf_opts,
                         aux_row,
+                        memo,
                     );
                 }
             }
@@ -2465,8 +2509,9 @@ mod imp {
         prefix_opts: &[Vec<Mora>],
         suffix_opts: &[Vec<Mora>],
         aux_row: &mut Vec<f64>,
+        memo: &mut Memo,
     ) -> Result<bool> {
-        let target_rems = derive_target_residuals(sound, prefix_opts, suffix_opts, tgt_rem)?;
+        let target_rems = derive_target_residuals(sound, prefix_opts, suffix_opts, tgt_rem, memo)?;
         if target_rems.is_empty() {
             return Ok(false);
         }
@@ -2481,14 +2526,14 @@ mod imp {
                 sample_rems.push(win_morae[..win_morae.len() - s.len()].to_vec());
             }
         }
-        let wb = boundaries(win_rem);
-        let w_toks = tokenize(win_rem, &wb)?;
+        let analysis = memo.tokenize(win_rem)?;
+        let w_toks = &analysis.1;
         if sample_rems.is_empty() {
             if w_toks.is_empty() {
                 return Ok(false);
             }
             let mut rem_sample = Vec::new();
-            for tok in &w_toks {
+            for tok in w_toks {
                 for &m in &tok.morae {
                     push_sample_mora(&mut rem_sample, m, tok.is_particle);
                 }
@@ -2537,6 +2582,7 @@ mod imp {
         let mut alt_buf: Vec<SampleMora> = Vec::with_capacity(max_window_morae + 4);
         let mut hits: Vec<(usize, f64)> = Vec::new();
         let mut aux_row: Vec<f64> = Vec::new();
+        let mut memo = Memo::default();
 
         #[derive(Clone, Copy)]
         struct SpanCand {
@@ -2547,6 +2593,10 @@ mod imp {
             prev_end: Option<usize>,
         }
 
+        // Candidates of the current start position, by term id.
+        let mut cands: Vec<(usize, SpanCand)> = Vec::new();
+        let mut by_end: Vec<SpanCand> = Vec::new();
+
         for i in 0..tokens.len() {
             if tokens[i].is_boundary_block || tokens[i].is_bad_start {
                 continue;
@@ -2554,8 +2604,7 @@ mod imp {
             let start = tokens[i].start;
             window_morae.clear();
 
-            // Per starting token `i`, track all candidate matches by term id.
-            let mut per_term: HashMap<usize, Vec<SpanCand>> = HashMap::new();
+            cands.clear();
 
             for j in i..tokens.len() {
                 if tokens[j].is_boundary_block {
@@ -2628,13 +2677,16 @@ mod imp {
                     );
                     for &(item_idx, err) in &hits {
                         let term_id = items[item_idx].id;
-                        per_term.entry(term_id).or_default().push(SpanCand {
-                            end_pos: end,
-                            tok_j: j,
-                            item_idx,
-                            err,
-                            prev_end,
-                        });
+                        cands.push((
+                            term_id,
+                            SpanCand {
+                                end_pos: end,
+                                tok_j: j,
+                                item_idx,
+                                err,
+                                prev_end,
+                            },
+                        ));
                     }
                 }
 
@@ -2662,13 +2714,16 @@ mod imp {
                             );
                             for &(item_idx, err) in &hits {
                                 let term_id = items[item_idx].id;
-                                per_term.entry(term_id).or_default().push(SpanCand {
-                                    end_pos: ext_end,
-                                    tok_j: j + 1,
-                                    item_idx,
-                                    err,
-                                    prev_end: Some(end),
-                                });
+                                cands.push((
+                                    term_id,
+                                    SpanCand {
+                                        end_pos: ext_end,
+                                        tok_j: j + 1,
+                                        item_idx,
+                                        err,
+                                        prev_end: Some(end),
+                                    },
+                                ));
                             }
                         }
                     }
@@ -2703,13 +2758,16 @@ mod imp {
                         );
                         for &(item_idx, err) in &hits {
                             let term_id = items[item_idx].id;
-                            per_term.entry(term_id).or_default().push(SpanCand {
-                                end_pos: end,
-                                tok_j: j,
-                                item_idx,
-                                err,
-                                prev_end,
-                            });
+                            cands.push((
+                                term_id,
+                                SpanCand {
+                                    end_pos: end,
+                                    tok_j: j,
+                                    item_idx,
+                                    err,
+                                    prev_end,
+                                },
+                            ));
                         }
                     }
                 }
@@ -2722,31 +2780,29 @@ mod imp {
             }
 
             // Item 5: Resolve best span per term for this start position `i`.
-            for cands in per_term.into_values() {
-                let mut by_end: HashMap<usize, SpanCand> = HashMap::new();
-                for cand in cands {
-                    by_end
-                        .entry(cand.end_pos)
-                        .and_modify(|e| {
-                            if cand.err < e.err {
-                                *e = cand;
-                            }
-                        })
-                        .or_insert(cand);
+            // Terms are tried in dictionary order, so equally close ones resolve the
+            // same way on every run.
+            cands.sort_by_key(|&(term_id, _)| term_id);
+            for group in cands.chunk_by(|a, b| a.0 == b.0) {
+                by_end.clear();
+                for &(_, cand) in group {
+                    match by_end.iter_mut().find(|e| e.end_pos == cand.end_pos) {
+                        Some(e) if cand.err < e.err => *e = cand,
+                        Some(_) => {}
+                        None => by_end.push(cand),
+                    }
                 }
 
-                let valid: Vec<SpanCand> = by_end
-                    .values()
-                    .copied()
-                    .filter(|cand| match cand.prev_end {
-                        None => true,
-                        Some(pe) => by_end
-                            .get(&pe)
-                            .is_none_or(|prev| cand.err + 1e-9 < prev.err),
+                let valid = by_end.iter().filter(|cand| {
+                    cand.prev_end.is_none_or(|pe| {
+                        by_end
+                            .iter()
+                            .find(|e| e.end_pos == pe)
+                            .is_none_or(|prev| cand.err + 1e-9 < prev.err)
                     })
-                    .collect();
+                });
 
-                let Some(&best) = valid.iter().min_by(|a, b| {
+                let Some(&best) = valid.min_by(|a, b| {
                     a.err
                         .partial_cmp(&b.err)
                         .unwrap_or(std::cmp::Ordering::Equal)
@@ -2797,6 +2853,7 @@ mod imp {
                         best.end_pos,
                         sound,
                         &mut aux_row,
+                        &mut memo,
                     )?
                 {
                     continue;

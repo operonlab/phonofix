@@ -297,17 +297,22 @@ impl Sound {
             }
         }
     }
-    fn error(&self, t: &Self, row: &mut Vec<f64>) -> Option<f64> {
+    /// Everything that can be decided without comparing the phonemes.
+    fn gate(&self, t: &Self) -> Gate {
         let diff = self.ipa.len().abs_diff(t.ipa.len());
         if diff as f64 > t.ipa.len().max(5) as f64 * 0.6 || self.digits != t.digits {
-            return None;
+            return Gate::Reject;
         }
         if self.spelled {
-            return (self.spelling == t.spelling).then_some(0.0);
+            return if self.spelling == t.spelling {
+                Gate::Same
+            } else {
+                Gate::Reject
+            };
         }
         let min = self.ipa.len().min(t.ipa.len());
         if min > 0 && diff as f64 / min as f64 > 0.8 {
-            return None;
+            return Gate::Reject;
         }
         let max = min + diff;
         let tolerance =
@@ -320,22 +325,104 @@ impl Sound {
             };
         let limit = tolerance * max as f64 + 1e-10;
         if diff as f64 * 0.6 > limit {
-            return None;
+            return Gate::Reject;
         }
-        let e = bounded(&self.ipa, &t.ipa, limit, row) / max as f64;
-        (e <= tolerance).then_some(e)
+        Gate::Compare {
+            tolerance,
+            max: max as f64,
+        }
+    }
+}
+enum Gate {
+    Reject,
+    Same,
+    Compare { tolerance: f64, max: f64 },
+}
+/// Edit-distance rows of the previous target, one per phoneme. Targets come sorted,
+/// so terms that begin alike (Kubernetes x, Kubernetes y) share the rows they have in common.
+#[derive(Default)]
+struct Rows {
+    cells: Vec<f64>,
+    least: Vec<f64>,
+    done: usize,
+}
+impl Rows {
+    fn start(&mut self, sample: &[char]) {
+        self.cells.clear();
+        self.cells.push(0.);
+        self.least.clear();
+        self.least.push(0.);
+        let mut total = 0.;
+        for &c in sample {
+            total += COSTS.gap(c);
+            self.cells.push(total);
+        }
+        self.done = 0;
+    }
+    /// `shared`: leading phonemes of `target` equal to those the current rows were built from.
+    fn distance(&mut self, sample: &[char], target: &[char], shared: usize, limit: f64) -> f64 {
+        self.done = self.done.min(shared);
+        // Row minimums never decrease, so the last shared row decides for the whole prefix.
+        if self.least[self.done] > limit {
+            return f64::INFINITY;
+        }
+        let costs = &*COSTS;
+        let width = sample.len() + 1;
+        self.cells
+            .resize(self.cells.len().max(width * (target.len() + 1)), 0.);
+        self.least
+            .resize(self.least.len().max(target.len() + 1), 0.);
+        for (i, &y) in target.iter().enumerate().skip(self.done) {
+            let (above, row) = self.cells[width * i..].split_at_mut(width);
+            let gy = costs.gap(y);
+            row[0] = above[0] + gy;
+            let mut least = row[0];
+            for (j, &x) in sample.iter().enumerate() {
+                let d = (above[j] + costs.delta(x, y))
+                    .min(row[j] + costs.gap(x))
+                    .min(above[j + 1] + gy);
+                row[j + 1] = d;
+                least = least.min(d);
+            }
+            self.least[i + 1] = least;
+            self.done = i + 1;
+            if least > limit {
+                return f64::INFINITY;
+            }
+        }
+        self.cells[width * target.len() + sample.len()]
+    }
+}
+/// A term in a bucket: its place in the dictionary and how much of its start it shares
+/// with the entry before it.
+struct Entry<'a> {
+    item: &'a Item,
+    sound: &'a Sound,
+    order: usize,
+    shared: usize,
+}
+fn share_prefixes(entries: &mut [Entry]) {
+    entries.sort_by(|a, b| a.sound.ipa.cmp(&b.sound.ipa));
+    for i in 1..entries.len() {
+        entries[i].shared = entries[i - 1]
+            .sound
+            .ipa
+            .iter()
+            .zip(&entries[i].sound.ipa)
+            .take_while(|(a, b)| a == b)
+            .count();
     }
 }
 pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
     #[derive(Default)]
     struct Bucket<'a> {
-        all: Vec<(&'a Item, &'a Sound)>,
-        onset: HashMap<Option<usize>, Vec<(&'a Item, &'a Sound)>>,
+        all: Vec<Entry<'a>>,
+        onset: HashMap<Option<usize>, Vec<Entry<'a>>>,
     }
     let mut groups: HashMap<usize, Bucket> = HashMap::new();
-    let mut row = Vec::new();
+    let mut rows = Rows::default();
     let mut max = 0;
-    for item in items {
+    for (order, item) in items.iter().enumerate() {
         let super::Sound::En(t) = &item.sound else {
             continue;
         };
@@ -350,9 +437,19 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
         max = max.max(t.count + 3);
         for n in min..=t.count + 3 {
             let bucket = groups.entry(n).or_default();
-            bucket.all.push((item, t));
-            bucket.onset.entry(t.group).or_default().push((item, t));
+            let entry = || Entry {
+                item,
+                sound: t,
+                order,
+                shared: 0,
+            };
+            bucket.all.push(entry());
+            bucket.onset.entry(t.group).or_default().push(entry());
         }
+    }
+    for bucket in groups.values_mut() {
+        share_prefixes(&mut bucket.all);
+        bucket.onset.values_mut().for_each(|v| share_prefixes(v));
     }
     if max == 0 {
         return Ok(());
@@ -392,6 +489,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
                 continue;
             };
             sample.fill(raw, &ipa, count, spelled);
+            let mut pass = 0;
             for group in [sample.group, None]
                 .into_iter()
                 .take(if sample.group.is_some() { 2 } else { 1 })
@@ -403,15 +501,38 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
                 } else {
                     continue;
                 };
-                for &(item, t) in candidates {
-                    if let Some(e) = sample.error(t, &mut row) {
-                        matches.push((count, first.start, w.end, item, e))
-                    }
+                rows.start(&sample.ipa);
+                let mut shared = 0;
+                for t in candidates {
+                    shared = t.shared.min(shared);
+                    let error = match sample.gate(t.sound) {
+                        Gate::Reject => continue,
+                        Gate::Same => 0.,
+                        Gate::Compare { tolerance, max } => {
+                            let limit = tolerance * max + 1e-10;
+                            let target = &t.sound.ipa;
+                            let e = rows.distance(&sample.ipa, target, shared, limit) / max;
+                            shared = usize::MAX;
+                            if e > tolerance {
+                                continue;
+                            }
+                            e
+                        }
+                    };
+                    matches.push((
+                        (count, i, j, pass, t.order),
+                        first.start,
+                        w.end,
+                        t.item,
+                        error,
+                    ))
                 }
+                pass += 1;
             }
         }
     }
     // Python scans by token count first. Retain only matching windows.
+    // Ties go to the term listed first in the dictionary.
     matches.sort_by_key(|m| m.0);
     for (_, start, end, item, error) in matches {
         scan.add(item, start, end, error)
@@ -461,6 +582,44 @@ mod tests {
                 for limit in [0., 0.6, 1.5, expected, f64::INFINITY] {
                     let got = bounded(&a, &b, limit, &mut row);
                     assert!(got == expected || (expected > limit && got > limit));
+                }
+            }
+        }
+    }
+    #[test]
+    fn shared_rows_match_a_fresh_comparison() {
+        let mut targets: Vec<Vec<char>> = [
+            "kubɚnɛtiz",
+            "kubɚnɛtɪk",
+            "kubɚ",
+            "kub",
+            "kʌp",
+            "sɑnət",
+            "sɑnɪk",
+            "sɑnəts",
+            "s",
+            "zɑnət",
+        ]
+        .iter()
+        .map(|s| s.chars().collect())
+        .collect();
+        targets.sort();
+        let mut rows = Rows::default();
+        for sample in ["kubɚnɛtiz", "sɑnɪk", "gubə", "", "tɛst"] {
+            let sample: Vec<_> = sample.chars().collect();
+            // Limits change between neighbours, and some targets are skipped.
+            for (step, limits) in [(1, [0.6, 9., 0.]), (2, [2., 0.3, 1.2]), (3, [9., 9., 9.])] {
+                rows.start(&sample);
+                let mut last: Option<&Vec<char>> = None;
+                for (i, target) in targets.iter().enumerate().step_by(step) {
+                    let shared = last.map_or(0, |l| {
+                        l.iter().zip(target).take_while(|(a, b)| a == b).count()
+                    });
+                    let limit = limits[i % 3];
+                    let got = rows.distance(&sample, target, shared, limit);
+                    let expected = bounded(&sample, target, f64::INFINITY, &mut Vec::new());
+                    assert!(got == expected || (expected > limit && got > limit));
+                    last = Some(target);
                 }
             }
         }
