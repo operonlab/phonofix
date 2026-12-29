@@ -255,6 +255,21 @@ fn identity(meta: fs::Metadata) -> (u64, u64) {
     (meta.dev(), meta.ino())
 }
 
+/// Holds finished files until they are renamed into place. Removed when the batch ends.
+struct Staging(PathBuf);
+impl Staging {
+    fn new(dir: &Path) -> Result<Self> {
+        let path = dir.join(format!(".phonofix-{}.tmp", std::process::id()));
+        fs::create_dir(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(Self(path))
+    }
+}
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
 fn batch(
     files: &[PathBuf],
     dir: &Path,
@@ -271,7 +286,7 @@ fn batch(
         .filter_map(|p| p.metadata().ok())
         .map(identity)
         .collect();
-    let mut names = HashSet::new();
+    let staging = Staging::new(dir)?;
     let mut outputs = Vec::new();
     for file in files {
         let mut name = file
@@ -281,23 +296,21 @@ fn batch(
         if json {
             name.push(".json");
         }
-        // These systems treat a.txt and A.txt as one file.
-        let key = if cfg!(any(target_os = "macos", windows)) {
-            name.to_string_lossy().to_lowercase().into()
-        } else {
-            name.clone()
-        };
-        if !names.insert(key) {
-            return Err(format!("duplicate filename: {}", file.display()));
-        }
+        // Let the file system decide which names are one file: case and accents
+        // written two ways (é, e + ´) differ between systems.
+        let temp = staging.0.join(&name);
+        fs::File::create_new(&temp).map_err(|e| match e.kind() {
+            io::ErrorKind::AlreadyExists => format!("duplicate filename: {}", file.display()),
+            _ => format!("{}: {e}", temp.display()),
+        })?;
         let dest = dir.join(name);
         let meta = match dest.symlink_metadata() {
             Ok(m) => Some(m),
             Err(e) if e.kind() == io::ErrorKind::NotFound => None,
             Err(e) => return Err(format!("{}: {e}", dest.display())),
         };
-        if let Some(meta) = meta {
-            if !force || meta.is_dir() {
+        if meta.is_some() {
+            if !force || dest.is_dir() {
                 return Err(format!("{} already exists", dest.display()));
             }
             let resolved = dest
@@ -315,7 +328,7 @@ fn batch(
                 return Err(format!("refusing to overwrite input {}", dest.display()));
             }
         }
-        outputs.push(dest);
+        outputs.push((temp, dest));
     }
     let workers = jobs.min(files.len());
     let process = |index: usize| -> Result<()> {
@@ -324,9 +337,8 @@ fn batch(
         if json {
             data.push(b'\n');
         }
-        let dest = &outputs[index];
-        let temp = dir.join(format!(".phonofix-{}-{index}.tmp", std::process::id()));
-        atomic_write(&temp, dest, &data, force).map_err(|e| format!("{}: {e}", dest.display()))
+        let (temp, dest) = &outputs[index];
+        atomic_write(temp, dest, &data, force).map_err(|e| format!("{}: {e}", dest.display()))
     };
     let worker = |start| {
         let mut failed = false;
@@ -356,24 +368,16 @@ fn batch(
 }
 
 fn atomic_write(temp: &Path, dest: &Path, data: &[u8], force: bool) -> io::Result<()> {
-    let mut file = fs::File::create_new(temp)?;
-    let written = file.write_all(data);
-    drop(file);
-    let result = written.and_then(|_| {
-        // Reserve the name so a concurrent creator cannot lose an existing file.
-        if !force {
-            fs::File::create_new(dest)?;
-        }
-        let renamed = fs::rename(temp, dest);
-        if !force && renamed.is_err() {
-            let _ = fs::remove_file(dest);
-        }
-        renamed
-    });
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
+    fs::write(temp, data)?;
+    // Reserve the name so a concurrent creator cannot lose an existing file.
+    if !force {
+        fs::File::create_new(dest)?;
     }
-    result
+    let renamed = fs::rename(temp, dest);
+    if !force && renamed.is_err() {
+        let _ = fs::remove_file(dest);
+    }
+    renamed
 }
 
 fn print_result(json: bool, text: &str, result: &impl serde::Serialize) -> Result<()> {

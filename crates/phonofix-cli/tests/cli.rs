@@ -434,6 +434,26 @@ fn batch_preflight_and_partial_failure() {
         assert!(!run(&[clash.to_str().unwrap()]).status.success());
         assert!(!first.exists());
     }
+    // One name in two encodings: a single file on macOS, two files elsewhere.
+    {
+        let (one, two) = (root.join("caf\u{e9}"), root.join("nfd").join("cafe\u{301}"));
+        fs::create_dir(root.join("nfd")).unwrap();
+        fs::write(&one, "Sonic").unwrap();
+        fs::write(&two, "Sonic").unwrap();
+        let ok = run(&["--force", one.to_str().unwrap(), two.to_str().unwrap()]);
+        assert_eq!(ok.status.success(), !cfg!(target_os = "macos"));
+        assert_eq!(first.exists(), !cfg!(target_os = "macos"));
+        let _ = fs::remove_file(&first);
+    }
+    #[cfg(unix)]
+    {
+        let kept = root.join("kept");
+        fs::create_dir(&kept).unwrap();
+        std::os::unix::fs::symlink(&kept, &first).unwrap();
+        assert!(!run(&["--force"]).status.success());
+        assert!(first.is_symlink());
+        fs::remove_file(&first).unwrap();
+    }
     fs::write(&second, "old").unwrap();
     assert!(run(&["--force", b.to_str().unwrap()]).status.success());
     assert_eq!(fs::read_to_string(&second).unwrap(), "Sonnet");
@@ -444,5 +464,10 @@ fn batch_preflight_and_partial_failure() {
         serde_json::from_slice(&fs::read(dir.join("a.json")).unwrap()).unwrap();
     assert_eq!(value["text"], "Sonnet");
     assert_eq!(fs::read_to_string(&a).unwrap(), "Sonic");
+    // Nothing temporary stays behind, whether the batch ran or was refused.
+    assert!(fs::read_dir(&dir).unwrap().all(|f| {
+        let name = f.unwrap().file_name();
+        !name.to_string_lossy().starts_with(".phonofix")
+    }));
     fs::remove_dir_all(root).unwrap();
 }
