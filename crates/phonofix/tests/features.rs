@@ -484,3 +484,258 @@ fn short_forms() {
         assert_eq!(c.correct(input).unwrap(), expected);
     }
 }
+
+#[cfg(feature = "ja")]
+#[test]
+fn japanese_variants_particles_and_boundaries() {
+    // Must not swallow surrounding particles or cross punctuation/whitespace/newlines.
+    let station = Corrector::new(Lang::Ja, json!(["東京駅"])).unwrap();
+    assert_eq!(
+        station.correct("東京には駅がある").unwrap(),
+        "東京には駅がある"
+    );
+    assert_eq!(station.correct("東京、駅がある").unwrap(), "東京、駅がある");
+    assert_eq!(station.correct("東京 駅がある").unwrap(), "東京 駅がある");
+    assert_eq!(station.correct("東京\n駅がある").unwrap(), "東京\n駅がある");
+
+    // Orthographic variants match by homophone without special cases.
+    let variants = Corrector::new(
+        Lang::Ja,
+        json!({
+            "髙島屋": {"reading": ["たかしまや"]},
+            "文藝春秋": {"reading": ["ぶんげいしゅんじゅう"]},
+            "御茶ノ水": {"reading": ["おちゃのみず"]},
+            "薬屋のひとりごと": {"reading": ["くすりやのひとりごと"]}
+        }),
+    )
+    .unwrap();
+    for (input, expected) in [
+        ("高島屋で買った", "髙島屋で買った"),
+        ("文芸春秋を読む", "文藝春秋を読む"),
+        ("お茶の水で降りる", "御茶ノ水で降りる"),
+        ("薬屋の独り言が好き", "薬屋のひとりごとが好き"),
+    ] {
+        assert_eq!(variants.correct(input).unwrap(), expected, "{input}");
+    }
+
+    // Without reading, dictionary segmentation still works for regular/variant kanji.
+    let no_reading = Corrector::new(Lang::Ja, json!(["髙島屋", "文藝春秋", "御茶ノ水"])).unwrap();
+    assert_eq!(no_reading.correct("高島屋へ行く").unwrap(), "髙島屋へ行く");
+    assert_eq!(
+        no_reading.correct("文芸春秋を買う").unwrap(),
+        "文藝春秋を買う"
+    );
+    assert_eq!(
+        no_reading.correct("お茶の水で待つ").unwrap(),
+        "御茶ノ水で待つ"
+    );
+
+    // Single common noun or verb token must not be replaced by phonetic match.
+    let guard = Corrector::new(
+        Lang::Ja,
+        json!({
+            "特製テスト語": {"reading": ["かいしゃ"]},
+            "動詞テスト語": {"reading": ["たべる"]}
+        }),
+    )
+    .unwrap();
+    assert_eq!(guard.correct("会社に行く").unwrap(), "会社に行く");
+    assert_eq!(guard.correct("ご飯を食べる").unwrap(), "ご飯を食べる");
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn japanese_features_config_and_protect() {
+    let dict = phonofix::Dictionary::parse(json!({
+        "任天堂": {
+            "reading": ["にんてんどう"],
+            "aliases": ["ニンテンド"],
+            "keywords": ["ゲーム"]
+        },
+        "京都駅": {
+            "convert": ["京駅"],
+            "exclude_when": ["仮名"]
+        }
+    }))
+    .unwrap();
+    let c = Corrector::from_dict(Lang::Ja, dict, &["人点道".into()]).unwrap();
+    // Protect blocks phonetic replacement.
+    assert_eq!(c.correct("ゲームの人点道").unwrap(), "ゲームの人点道");
+    // Explicit alias works in both exact and fuzzy modes, and as phonetic target.
+    assert_eq!(
+        c.correct_exact("ゲームのニンテンド").unwrap(),
+        "ゲームの任天堂"
+    );
+    assert_eq!(c.correct("ゲームのニンテント").unwrap(), "ゲームの任天堂");
+    // Keywords gate replacement.
+    assert_eq!(c.correct("ニンテンドの話").unwrap(), "ニンテンドの話");
+    // Convert + exclude_when.
+    assert_eq!(c.correct_exact("京駅に着いた").unwrap(), "京都駅に着いた");
+    assert_eq!(
+        c.correct_exact("仮名の京駅に着いた").unwrap(),
+        "仮名の京駅に着いた"
+    );
+}
+
+#[cfg(not(feature = "ja"))]
+#[test]
+fn japanese_unavailable_without_feature() {
+    let err = Corrector::new(Lang::Ja, json!(["任天堂"]))
+        .err()
+        .expect("Lang::Ja should error without ja feature");
+    assert!(err.contains("ja"), "{err}");
+
+    // Auto mode without Japanese terms must succeed even without ja feature.
+    let dict = phonofix::Dictionary::parse(json!(["오징어게임", "Sonnet"])).unwrap();
+    let engines = Corrector::auto_all(dict, &[]).unwrap();
+    assert_eq!(
+        Corrector::correct_all(&engines, "오징어 게임 and sonic", false)
+            .unwrap()
+            .text,
+        "오징어게임 and Sonnet"
+    );
+
+    // Auto mode with Japanese terms must error clearly without ja feature.
+    let ja_dict =
+        phonofix::Dictionary::parse(json!({"髙島屋": {"reading": ["たかしまや"]}})).unwrap();
+    let err = Corrector::auto_all(ja_dict, &[])
+        .err()
+        .expect("Japanese term in auto should error without ja feature");
+    assert!(err.contains("ja"), "{err}");
+}
+
+#[test]
+fn korean_phonology_spacing_particles_and_features() {
+    let c = Corrector::new(
+        Lang::Ko,
+        json!({
+            "오징어게임": {},
+            "배달의민족": {},
+            "엔씨소프트": {},
+            "이정재": {},
+            "카카오뱅크": {"aliases": ["카뱅"], "keywords": ["은행"]},
+            "서울역": {"convert": ["서울기차역"], "exclude_when": ["폐역"]}
+        }),
+    )
+    .unwrap();
+    // Spaces inside terms, English letters, digits, particles preserved.
+    assert_eq!(
+        c.correct("어제 오징어 게임을 봤어요.").unwrap(),
+        "어제 오징어게임을 봤어요."
+    );
+    assert_eq!(
+        c.correct("배달의 민족에서 시켰어요.").unwrap(),
+        "배달의민족에서 시켰어요."
+    );
+    assert_eq!(
+        c.correct("NC소프트부터 2정제까지").unwrap(),
+        "엔씨소프트부터 이정재까지"
+    );
+    // Do not cross punctuation.
+    assert_eq!(
+        c.correct("오징어, 게임이 좋아요.").unwrap(),
+        "오징어, 게임이 좋아요."
+    );
+    // Exact alias + keywords + convert + exclude_when.
+    assert_eq!(
+        c.correct_exact("은행 카뱅에서").unwrap(),
+        "은행 카카오뱅크에서"
+    );
+    assert_eq!(c.correct_exact("카뱅에서").unwrap(), "카뱅에서");
+    assert_eq!(
+        c.correct_exact("서울기차역까지 가요").unwrap(),
+        "서울역까지 가요"
+    );
+    assert_eq!(
+        c.correct_exact("폐역 서울기차역까지").unwrap(),
+        "폐역 서울기차역까지"
+    );
+    // Explicit alias as phonetic target (not just literal).
+    let alias_phonetic = Corrector::new(Lang::Ko, json!({"카카오뱅크": ["카카뱅크"]})).unwrap();
+    assert_eq!(
+        alias_phonetic.correct("카카뱅그에서").unwrap(),
+        "카카오뱅크에서"
+    );
+    // Reading override for Korean.
+    let r = Corrector::new(Lang::Ko, json!({"BTS": {"reading": ["방탄소년단"]}})).unwrap();
+    assert_eq!(
+        r.correct("방탄소념단을 좋아해요").unwrap(),
+        "BTS을 좋아해요"
+    );
+    // Protect works.
+    let p = Corrector::from_dict(
+        Lang::Ko,
+        phonofix::Dictionary::parse(json!(["엔씨소프트"])).unwrap(),
+        &["NC소프트".into()],
+    )
+    .unwrap();
+    assert_eq!(p.correct("NC소프트").unwrap(), "NC소프트");
+}
+
+#[test]
+fn auto_language_detection_and_routing() {
+    use phonofix::{Config, Dictionary};
+    assert_eq!(
+        Dictionary::detect_lang(
+            "東京",
+            &Config {
+                lang: Some(Lang::Ja),
+                ..Default::default()
+            }
+        ),
+        Lang::Ja
+    );
+    assert_eq!(
+        Dictionary::detect_lang(
+            "髙島屋",
+            &Config {
+                reading: vec!["たかしまや".into()],
+                ..Default::default()
+            }
+        ),
+        Lang::Ja
+    );
+    assert_eq!(
+        Dictionary::detect_lang("お茶の水", &Config::default()),
+        Lang::Ja
+    );
+    assert_eq!(
+        Dictionary::detect_lang("오징어게임", &Config::default()),
+        Lang::Ko
+    );
+    assert_eq!(
+        Dictionary::detect_lang("台北車站", &Config::default()),
+        Lang::Zh
+    );
+    assert_eq!(
+        Dictionary::detect_lang("Sonnet", &Config::default()),
+        Lang::En
+    );
+}
+
+#[cfg(all(feature = "ja", feature = "wordlist"))]
+#[test]
+fn auto_four_languages_joint() {
+    let dict = phonofix::Dictionary::parse(json!({
+        "台北車站": ["北車"],
+        "Haiku": [],
+        "髙島屋": {"reading": ["たかしまや"]},
+        "오징어게임": []
+    }))
+    .unwrap();
+    let mut engines = Corrector::auto_all(dict, &[]).unwrap();
+    assert_eq!(engines.len(), 4);
+    for e in &mut engines {
+        e.options.cross_script = true;
+    }
+    let out = Corrector::correct_all(
+        &engines,
+        "去北車、ハイク、高島屋で買う、오징어 게임을 보다",
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        out.text,
+        "去台北車站、Haiku、髙島屋で買う、오징어게임을 보다"
+    );
+}

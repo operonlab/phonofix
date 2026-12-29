@@ -12,6 +12,8 @@ use std::{
 enum Language {
     Zh,
     En,
+    Ja,
+    Ko,
     Auto,
 }
 
@@ -158,11 +160,14 @@ fn run() -> Result<()> {
     let result = match lang {
         Language::En => engine(Lang::En, dict)?.correct_with_changes(&input, exact)?,
         Language::Zh => engine(Lang::Zh, dict)?.correct_with_changes(&input, exact)?,
+        Language::Ja => engine(Lang::Ja, dict)?.correct_with_changes(&input, exact)?,
+        Language::Ko => engine(Lang::Ko, dict)?.correct_with_changes(&input, exact)?,
         Language::Auto => {
-            let (mut en, mut zh) = Corrector::auto(dict, &protect)?;
-            en.options = options;
-            zh.options = options;
-            en.correct_joint(&zh, &input, exact)?
+            let mut engines = Corrector::auto_all(dict, &protect)?;
+            for c in &mut engines {
+                c.options = options;
+            }
+            Corrector::correct_all(&engines, &input, exact)?
         }
     };
     print_result(json, &result.text, &result)

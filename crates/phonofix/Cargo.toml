@@ -2,7 +2,7 @@
 name = "phonofix"
 version = "0.1.0"
 edition = "2024"
-description = "Dictionary-based phonetic correction for Chinese and English transcripts"
+description = "Dictionary-based phonetic correction for Chinese, English, Japanese, and Korean transcripts"
 repository = "https://github.com/operonlab/phonofix"
 readme = "../../README.md"
 keywords = ["phonetics", "pinyin", "transcription", "correction"]
@@ -13,7 +13,9 @@ include = ["src/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "build.rs", "data/**",
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
+lindera = { version = "7.5.0", default-features = false, features = ["embed-ipadic"], optional = true }
 
 [features]
 default = ["wordlist"]
 wordlist = []
+ja = ["dep:lindera"]
