@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/JonesHong/phonofix/main/assets/images/logo.png" alt="Phonofix Logo" width="200"/>
+  <img src="https://raw.githubusercontent.com/operonlab/phonofix/main/assets/images/logo.png" alt="Phonofix Logo" width="200"/>
 </p>
 
 <p align="center">
@@ -16,13 +16,13 @@
   <a href="https://pypi.org/project/phonofix/">
     <img alt="Python versions" src="https://img.shields.io/pypi/pyversions/phonofix.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/pyproject.toml">
+  <a href="https://github.com/operonlab/phonofix/blob/main/pyproject.toml">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-green.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/snapshot.zh-TW.md">
+  <a href="https://github.com/operonlab/phonofix/blob/main/snapshot.zh-TW.md">
     <img alt="Snapshot" src="https://img.shields.io/badge/docs-snapshot-blue.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/CHANGELOG.zh-TW.md">
+  <a href="https://github.com/operonlab/phonofix/blob/main/CHANGELOG.zh-TW.md">
     <img alt="Changelog" src="https://img.shields.io/badge/changelog-%E5%B7%B2%E6%9B%B4%E6%96%B0-blue.svg">
   </a>
 </p>
@@ -34,6 +34,55 @@
 <p align="center">
   適合用在 ASR/LLM 後處理、專有名詞標準化、同音/近音錯寫修正等場景。
 </p>
+
+---
+
+## 兩個版本
+
+| | Rust 指令與函式庫（`crates/`） | Python 套件（`src/`） |
+|---|---|---|
+| 語言 | 中文、英文 | 中文、英文、日文 |
+| 需要先裝 | 不用，單一執行檔 | Python 3.10 以上，英文要 espeak-ng |
+| 用詞轉換、跨文字比對、拼音輸入 | 有 | 沒有 |
+| 狀態 | 新版，還沒發布，要自己編譯 | 在 PyPI 上，只修錯 |
+
+這份 README 其餘部分講的是 Python 套件。
+
+### 指令
+
+```sh
+git clone https://github.com/operonlab/phonofix && cd phonofix
+cargo install --path crates/phonofix-cli
+```
+
+字典由你提供，phonofix 不內建。寫正確的詞就好，不用列出各種錯法：
+
+```sh
+phonofix correct --term 台北車站 --term Sonnet "我在胎北車站用 Sonic"
+# 我在台北車站用 Sonnet
+```
+
+字典檔（JSON 或 YAML）也能照字面轉換用詞，並用情境分辨同一個簡稱的不同意思：
+
+```json
+{
+  "Nginx": ["engine x"],
+  "影片": {"convert": ["視頻"]},
+  "永和豆漿": {"convert": ["永豆"], "keywords": ["吃", "早餐"]},
+  "勇者鬥惡龍": {"convert": ["永豆"], "keywords": ["玩", "遊戲"]}
+}
+```
+
+| 選項 | 作用 |
+|---|---|
+| `--json` | 列出每一處改動的位置和分數 |
+| `--cross-script` | 英文被聽成中文字或片假名時換回來（嗨酷 → Haiku） |
+| `--word-guard` | 一般中文詞不換 |
+| `--exact` | 只做字面上的別名和用詞轉換 |
+
+`phonofix pinyin` 直接收帶聲調數字的拼音，可以接 [bopomofo-fix](https://github.com/operonlab/bopomofo-fix) 的輸出。給 AI agent 的說明在 [docs/agent/SKILL.md](docs/agent/SKILL.md)。
+
+依發音比對，偶爾會換到剛好同音的普通字，用之前請看過改動。內附的第三方資料見 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)，或執行 `phonofix licenses`。
 
 ---
 
@@ -68,7 +117,7 @@
 | 日文 | Romaji | `JapaneseEngine` | `phonofix[ja]` |
 
 > 註記：後續會陸續新增更多語言支援。因作者不熟悉部分語言，相關功能會使用 AI 協助開發，難免可能出錯；若你在實務使用時發現問題，歡迎透過 GitHub Issue 回報與討論：
-> - https://github.com/JonesHong/phonofix/issues
+> - https://github.com/operonlab/phonofix/issues
 
 專案檔案結構與完整 API/符號快照請見：[snapshot.zh-TW.md](snapshot.zh-TW.md)。
 

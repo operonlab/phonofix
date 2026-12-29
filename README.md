@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/JonesHong/phonofix/main/assets/images/logo.png" alt="Phonofix Logo" width="200"/>
+  <img src="https://raw.githubusercontent.com/operonlab/phonofix/main/assets/images/logo.png" alt="Phonofix Logo" width="200"/>
 </p>
 
 <p align="center">
@@ -16,13 +16,13 @@
   <a href="https://pypi.org/project/phonofix/">
     <img alt="Python versions" src="https://img.shields.io/pypi/pyversions/phonofix.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/pyproject.toml">
+  <a href="https://github.com/operonlab/phonofix/blob/main/pyproject.toml">
     <img alt="License" src="https://img.shields.io/badge/license-MIT-green.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/snapshot.md">
+  <a href="https://github.com/operonlab/phonofix/blob/main/snapshot.md">
     <img alt="Snapshot" src="https://img.shields.io/badge/docs-snapshot-blue.svg">
   </a>
-  <a href="https://github.com/JonesHong/phonofix/blob/main/CHANGELOG.md">
+  <a href="https://github.com/operonlab/phonofix/blob/main/CHANGELOG.md">
     <img alt="Changelog" src="https://img.shields.io/badge/changelog-available-blue.svg">
   </a>
 </p>
@@ -34,6 +34,55 @@
 <p align="center">
   Useful for ASR/LLM post-processing, proper-noun standardization, and homophone/near-homophone correction.
 </p>
+
+---
+
+## Two editions
+
+| | Rust CLI and library (`crates/`) | Python package (`src/`) |
+|---|---|---|
+| Languages | Chinese, English | Chinese, English, Japanese |
+| Needs | nothing; one executable | Python 3.10+, espeak-ng for English |
+| Word conversion, cross-script matching, pinyin input | yes | no |
+| Status | new, not released yet: build from source | on PyPI, fixes only |
+
+The rest of this README describes the Python package.
+
+### The CLI
+
+```sh
+git clone https://github.com/operonlab/phonofix && cd phonofix
+cargo install --path crates/phonofix-cli
+```
+
+You supply the terms; phonofix ships no dictionary. Write the correct spelling, not the mistakes:
+
+```sh
+phonofix correct --term 台北車站 --term Sonnet "我在胎北車站用 Sonic"
+# 我在台北車站用 Sonnet
+```
+
+A dictionary file (JSON or YAML) can also convert words literally, with context to tell meanings apart:
+
+```json
+{
+  "Nginx": ["engine x"],
+  "影片": {"convert": ["視頻"]},
+  "永和豆漿": {"convert": ["永豆"], "keywords": ["吃", "早餐"]},
+  "勇者鬥惡龍": {"convert": ["永豆"], "keywords": ["玩", "遊戲"]}
+}
+```
+
+| Option | What it does |
+|---|---|
+| `--json` | Print every change with its byte range and score |
+| `--cross-script` | Recover English heard as Chinese characters or katakana (嗨酷 → Haiku) |
+| `--word-guard` | Leave ordinary Chinese words alone |
+| `--exact` | Literal aliases and conversions only |
+
+`phonofix pinyin` takes numbered syllables, such as the output of [bopomofo-fix](https://github.com/operonlab/bopomofo-fix). Guide for AI agents: [docs/agent/SKILL.md](docs/agent/SKILL.md).
+
+Matching by sound can also hit a real word that sounds the same, so review the changes. The CLI embeds third-party data; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) or run `phonofix licenses`.
 
 ---
 
@@ -60,7 +109,7 @@
 | Japanese | Romaji | `JapaneseEngine` | `phonofix[ja]` |
 
 > Note: More languages will be added over time. Since the author is not fluent in all languages, some language modules are developed with AI assistance and may contain mistakes. If you find issues in real usage, please report them via GitHub Issues:
-> - https://github.com/JonesHong/phonofix/issues
+> - https://github.com/operonlab/phonofix/issues
 
 ## Core Concepts
 

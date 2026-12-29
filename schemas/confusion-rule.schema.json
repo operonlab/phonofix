@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/JonesHong/phonofix/schemas/confusion-rule.schema.json",
+  "$id": "https://github.com/operonlab/phonofix/schemas/confusion-rule.schema.json",
   "title": "Phonofix Confusion Rule",
   "description": "Schema for per-language phoneme confusion rules used by PhoneticMatcher",
   "type": "object",

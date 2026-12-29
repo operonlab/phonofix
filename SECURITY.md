@@ -11,7 +11,7 @@
 ## Reporting a Vulnerability
 
 請透過 GitHub **Private Security Advisory** 回報（不要開公開 issue）：
-1. 到 https://github.com/JonesHong/phonofix/security/advisories
+1. 到 https://github.com/operonlab/phonofix/security/advisories
 2. 點 "Report a vulnerability"
 3. 提供 reproducer + impact assessment
 

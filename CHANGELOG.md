@@ -6,6 +6,14 @@ This project follows Semantic Versioning (SemVer).
 
 ## [Unreleased]
 
+### Added
+
+- **A Rust edition in `crates/`**: library and `phonofix` CLI for Chinese and English, one executable without Python or espeak-ng. It gives the same corrections as the Python engine paired with its bundled English pronunciation data, and adds literal word conversion (`convert`), cross-script matching, a guard for ordinary Chinese words, and pinyin input. Not released yet.
+
+### Changed
+
+- The repository moved to `operonlab/phonofix`.
+
 ### Fixed
 
 - **English fuzzy matching stays inside one phrase.** Windows were built from neighbouring Latin tokens no matter what stood between them, so `CPU 跟 GPT` or two letters a whole Chinese clause apart could be replaced as one term. Tokens now join only across spaces, `. _ ' / -` and an unspaced comma, never across the end of a sentence, and a window can no longer start or end in the middle of an acronym (`API` became `MCPI`).

@@ -98,13 +98,16 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/JonesHong/phonofix"
-Repository = "https://github.com/JonesHong/phonofix"
-Documentation = "https://github.com/JonesHong/phonofix#readme"
+Homepage = "https://github.com/operonlab/phonofix"
+Repository = "https://github.com/operonlab/phonofix"
+Documentation = "https://github.com/operonlab/phonofix#readme"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.sdist]
+exclude = ["/crates", "/reference", "/tests/golden", "/Cargo.*"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/phonofix"]
