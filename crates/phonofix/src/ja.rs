@@ -3,8 +3,233 @@ use super::*;
 pub(crate) fn is_kana(c: char) -> bool {
     matches!(
         c as u32,
-        0x3041..=0x3096 | 0x309D..=0x309F | 0x30A1..=0x30FA | 0x30FD..=0x30FF | 0x31F0..=0x31FF
+        0x3041..=0x3096
+            | 0x309D..=0x309F
+            | 0x30A1..=0x30FA
+            | 0x30FD..=0x30FF
+            | 0x31F0..=0x31FF
+            | 0xFF66..=0xFF9F
     )
+}
+
+/// Detect Unicode combining marks / variation selectors that must never be split
+/// away from their base character during replacement.
+pub(crate) fn is_combining_mark(c: char) -> bool {
+    matches!(
+        c as u32,
+        0x0300..=0x036F
+            | 0x1AB0..=0x1AFF
+            | 0x1DC0..=0x1DFF
+            | 0x20D0..=0x20FF
+            | 0x3099..=0x309A
+            | 0xFE00..=0xFE0F
+            | 0xFE20..=0xFE2F
+            | 0xE0100..=0xE01EF
+    )
+}
+
+fn halfwidth_kana(c: char) -> Option<char> {
+    Some(match c {
+        '｡' => '。',
+        '｢' => '「',
+        '｣' => '」',
+        '､' => '、',
+        '･' => '・',
+        'ｦ' => 'ヲ',
+        'ｧ' => 'ァ',
+        'ｨ' => 'ィ',
+        'ｩ' => 'ゥ',
+        'ｪ' => 'ェ',
+        'ｫ' => 'ォ',
+        'ｬ' => 'ャ',
+        'ｭ' => 'ュ',
+        'ｮ' => 'ョ',
+        'ｯ' => 'ッ',
+        'ｰ' => 'ー',
+        'ｱ' => 'ア',
+        'ｲ' => 'イ',
+        'ｳ' => 'ウ',
+        'ｴ' => 'エ',
+        'ｵ' => 'オ',
+        'ｶ' => 'カ',
+        'ｷ' => 'キ',
+        'ｸ' => 'ク',
+        'ｹ' => 'ケ',
+        'ｺ' => 'コ',
+        'ｻ' => 'サ',
+        'ｼ' => 'シ',
+        'ｽ' => 'ス',
+        'ｾ' => 'セ',
+        'ｿ' => 'ソ',
+        'ﾀ' => 'タ',
+        'ﾁ' => 'チ',
+        'ﾂ' => 'ツ',
+        'ﾃ' => 'テ',
+        'ﾄ' => 'ト',
+        'ﾅ' => 'ナ',
+        'ﾆ' => 'ニ',
+        'ﾇ' => 'ヌ',
+        'ﾈ' => 'ネ',
+        'ﾉ' => 'ノ',
+        'ﾊ' => 'ハ',
+        'ﾋ' => 'ヒ',
+        'ﾌ' => 'フ',
+        'ﾍ' => 'ヘ',
+        'ﾎ' => 'ホ',
+        'ﾏ' => 'マ',
+        'ﾐ' => 'ミ',
+        'ﾑ' => 'ム',
+        'ﾒ' => 'メ',
+        'ﾓ' => 'モ',
+        'ﾔ' => 'ヤ',
+        'ﾕ' => 'ユ',
+        'ﾖ' => 'ヨ',
+        'ﾗ' => 'ラ',
+        'ﾘ' => 'リ',
+        'ﾙ' => 'ル',
+        'ﾚ' => 'レ',
+        'ﾛ' => 'ロ',
+        'ﾜ' => 'ワ',
+        'ﾝ' => 'ン',
+        _ => return None,
+    })
+}
+
+fn combine_dakuten(base: char) -> Option<char> {
+    Some(match base {
+        // Hiragana
+        'か' => 'が',
+        'き' => 'ぎ',
+        'く' => 'ぐ',
+        'け' => 'げ',
+        'こ' => 'ご',
+        'さ' => 'ざ',
+        'し' => 'じ',
+        'す' => 'ず',
+        'せ' => 'ぜ',
+        'そ' => 'ぞ',
+        'た' => 'だ',
+        'ち' => 'ぢ',
+        'つ' => 'づ',
+        'て' => 'で',
+        'と' => 'ど',
+        'は' => 'ば',
+        'ひ' => 'び',
+        'ふ' => 'ぶ',
+        'へ' => 'べ',
+        'ほ' => 'ぼ',
+        'う' => 'ゔ',
+        'ゝ' => 'ゞ',
+        // Katakana
+        'カ' => 'ガ',
+        'キ' => 'ギ',
+        'ク' => 'グ',
+        'ケ' => 'ゲ',
+        'コ' => 'ゴ',
+        'サ' => 'ザ',
+        'シ' => 'ジ',
+        'ス' => 'ズ',
+        'セ' => 'ゼ',
+        'ソ' => 'ゾ',
+        'タ' => 'ダ',
+        'チ' => 'ヂ',
+        'ツ' => 'ヅ',
+        'テ' => 'デ',
+        'ト' => 'ド',
+        'ハ' => 'バ',
+        'ヒ' => 'ビ',
+        'フ' => 'ブ',
+        'ヘ' => 'ベ',
+        'ホ' => 'ボ',
+        'ウ' => 'ヴ',
+        'ワ' => 'ヷ',
+        'ヰ' => 'ヸ',
+        'ヱ' => 'ヹ',
+        'ヲ' => 'ヺ',
+        'ヽ' => 'ヾ',
+        _ => return None,
+    })
+}
+
+fn combine_handakuten(base: char) -> Option<char> {
+    Some(match base {
+        'は' => 'ぱ',
+        'ひ' => 'ぴ',
+        'ふ' => 'ぷ',
+        'へ' => 'ぺ',
+        'ほ' => 'ぽ',
+        'ハ' => 'パ',
+        'ヒ' => 'ピ',
+        'フ' => 'プ',
+        'ヘ' => 'ペ',
+        'ホ' => 'ポ',
+        _ => return None,
+    })
+}
+
+/// Normalize Japanese text (halfwidth katakana -> fullwidth, combining dakuten /
+/// handakuten -> precomposed) while keeping a byte-offset map back into `raw`.
+/// `map` has length `norm.chars().count() + 1` with `map[last] == raw.len()`.
+pub(super) fn normalize_with_map(raw: &str) -> (String, Vec<usize>) {
+    let chars: Vec<(usize, char)> = raw.char_indices().collect();
+    let mut norm = String::with_capacity(raw.len());
+    let mut map = Vec::with_capacity(chars.len() + 1);
+    let mut i = 0;
+    while i < chars.len() {
+        let (byte_start, raw_c) = chars[i];
+        let base = halfwidth_kana(raw_c).unwrap_or(raw_c);
+        if i + 1 < chars.len() {
+            let next_c = chars[i + 1].1;
+            let combined = match next_c {
+                '\u{3099}' | 'ﾞ' => combine_dakuten(base),
+                '\u{309A}' | 'ﾟ' => combine_handakuten(base),
+                _ => None,
+            };
+            if let Some(c) = combined {
+                map.push(byte_start);
+                norm.push(c);
+                i += 2;
+                continue;
+            }
+        }
+        let out_c = match base {
+            'ﾞ' => '゛',
+            'ﾟ' => '゜',
+            other => other,
+        };
+        map.push(byte_start);
+        norm.push(out_c);
+        i += 1;
+    }
+    map.push(raw.len());
+    (norm, map)
+}
+
+pub(super) fn normalize(raw: &str) -> String {
+    normalize_with_map(raw).0
+}
+
+/// Verify that `[orig_start_byte, orig_end_byte)` does not cut inside a
+/// grapheme cluster (e.g. leaving a combining mark detached).
+pub(super) fn grapheme_safe(raw: &str, start_byte: usize, end_byte: usize) -> bool {
+    if start_byte > end_byte || end_byte > raw.len() {
+        return false;
+    }
+    if raw[start_byte..]
+        .chars()
+        .next()
+        .is_some_and(is_combining_mark)
+    {
+        return false;
+    }
+    if raw[end_byte..]
+        .chars()
+        .next()
+        .is_some_and(is_combining_mark)
+    {
+        return false;
+    }
+    true
 }
 
 #[cfg(not(feature = "ja"))]
@@ -14,6 +239,16 @@ pub struct Sound;
 impl Sound {
     pub fn new(_alias: &str, _readings: &[String]) -> Result<Self> {
         Err("Japanese support requires the ja feature".into())
+    }
+}
+
+#[cfg(not(feature = "ja"))]
+pub struct Index;
+
+#[cfg(not(feature = "ja"))]
+impl Index {
+    pub fn build(_items: &[Item]) -> Self {
+        Self
     }
 }
 
@@ -28,11 +263,6 @@ pub fn ensure_available() -> Result<()> {
 }
 
 #[cfg(not(feature = "ja"))]
-pub fn fuzzy(_scan: &mut Scan, _items: &[Item], _tokens: &[JaToken]) -> Result<()> {
-    Err("Japanese support requires the ja feature".into())
-}
-
-#[cfg(not(feature = "ja"))]
 pub(super) struct JaToken;
 
 #[cfg(not(feature = "ja"))]
@@ -41,8 +271,29 @@ pub(super) fn tokenize(_text: &str, _b: &[usize]) -> Result<Vec<JaToken>> {
 }
 
 #[cfg(not(feature = "ja"))]
-pub(super) fn valid_literal_span(_tokens: &[JaToken], _start: usize, _end: usize) -> bool {
-    false
+pub(super) fn valid_exact_span(
+    _text: &str,
+    _b: &[usize],
+    _tokens: &[JaToken],
+    _start: usize,
+    _end: usize,
+) -> Result<bool> {
+    Err("Japanese support requires the ja feature".into())
+}
+
+#[cfg(not(feature = "ja"))]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fuzzy(
+    _scan: &mut Scan,
+    _norm_text: &str,
+    _norm_b: &[usize],
+    _items: &[Item],
+    _index: &Index,
+    _tokens: &[JaToken],
+    _norm_busy: &[bool],
+    _orig_pos: &[usize],
+) -> Result<()> {
+    Err("Japanese support requires the ja feature".into())
 }
 
 #[cfg(feature = "ja")]
@@ -52,6 +303,7 @@ mod imp {
     use lindera::mode::Mode;
     use lindera::segmenter::Segmenter;
     use std::borrow::Cow;
+    use std::collections::HashMap;
     use std::sync::OnceLock;
 
     pub fn ensure_available() -> Result<()> {
@@ -69,7 +321,7 @@ mod imp {
         .map_err(Clone::clone)
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
     enum Cons {
         Zero,
         K,
@@ -102,7 +354,7 @@ mod imp {
         V,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
     enum Vowel {
         A,
         I,
@@ -111,13 +363,21 @@ mod imp {
         O,
     }
 
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
     enum Mora {
         Cv(Cons, Vowel),
         Long,
         Sokuon,
         N,
         Other(char),
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    struct SampleMora {
+        mora: Mora,
+        /// Mora produced by a mid-window particle token: may align/substitute
+        /// against a target mora, but must never be deleted as extra filler.
+        from_particle: bool,
     }
 
     fn to_katakana(c: char) -> char {
@@ -274,9 +534,9 @@ mod imp {
         None
     }
 
-    /// Convert a katakana/hiragana string to a normalized mora sequence.
     fn kana_to_morae(s: &str) -> Vec<Mora> {
-        let chars: Vec<char> = s.chars().map(to_katakana).collect();
+        let norm = normalize(s);
+        let chars: Vec<char> = norm.chars().map(to_katakana).collect();
         let mut out = Vec::with_capacity(chars.len());
         let mut i = 0;
         while i < chars.len() {
@@ -303,18 +563,36 @@ mod imp {
     }
 
     fn push_mora(out: &mut Vec<Mora>, m: Mora) {
-        // Normalize vowel lengthening (aa/ii/uu/ee/oo, ou, ei) into Mora::Long.
         if let (Some(Mora::Cv(_, prev_v)), Mora::Cv(Cons::Zero, v)) = (out.last().copied(), m)
             && (prev_v == v || matches!((prev_v, v), (Vowel::O, Vowel::U) | (Vowel::E, Vowel::I)))
         {
             out.push(Mora::Long);
             return;
         }
-        // Collapse consecutive Long marks.
         if m == Mora::Long && out.last() == Some(&Mora::Long) {
             return;
         }
         out.push(m);
+    }
+
+    fn push_sample_mora(out: &mut Vec<SampleMora>, m: Mora, from_particle: bool) {
+        if let (Some(last), Mora::Cv(Cons::Zero, v)) = (out.last().copied(), m)
+            && let Mora::Cv(_, prev_v) = last.mora
+            && (prev_v == v || matches!((prev_v, v), (Vowel::O, Vowel::U) | (Vowel::E, Vowel::I)))
+        {
+            out.push(SampleMora {
+                mora: Mora::Long,
+                from_particle,
+            });
+            return;
+        }
+        if m == Mora::Long && out.last().is_some_and(|x| x.mora == Mora::Long) {
+            return;
+        }
+        out.push(SampleMora {
+            mora: m,
+            from_particle,
+        });
     }
 
     fn digit_ja(b: u8) -> &'static str {
@@ -423,7 +701,6 @@ mod imp {
         }
     }
 
-    /// Approximate romaji/English word segment into katakana for mixed-script ASR output.
     fn romaji_word_to_kana(word: &str) -> String {
         let lower = word.to_ascii_lowercase();
         let bytes = lower.as_bytes();
@@ -431,7 +708,6 @@ mod imp {
         let mut i = 0;
         while i < bytes.len() {
             let rem = &lower[i..];
-            // Check 3-letter combinations first
             if let Some((k, step)) = [
                 ("sha", "シャ"),
                 ("shi", "シ"),
@@ -479,7 +755,6 @@ mod imp {
                 i += step;
                 continue;
             }
-            // Check 2-letter CV combinations
             if let Some((k, step)) = [
                 ("ka", "カ"),
                 ("ki", "キ"),
@@ -583,7 +858,6 @@ mod imp {
                 i += step;
                 continue;
             }
-            // Geminate consonant (e.g. tt, kk)
             if i + 1 < bytes.len()
                 && bytes[i] == bytes[i + 1]
                 && !matches!(bytes[i], b'a' | b'e' | b'i' | b'o' | b'u' | b'n')
@@ -625,7 +899,6 @@ mod imp {
     }
 
     fn ascii_alpha_to_kana(s: &str) -> String {
-        // Split CamelCase / acronym transitions: e.g. "CNLingo" -> ["CN", "Lingo"].
         let bytes = s.as_bytes();
         let mut out = String::new();
         let mut start = 0;
@@ -657,8 +930,6 @@ mod imp {
         out
     }
 
-    /// Common Japanese kyūjitai / variant kanji -> shinjitai mapping for single-kanji
-    /// reading fallback when a character is missing from IPADIC.
     fn variant_kanji(c: char) -> Option<char> {
         Some(match c {
             '髙' => '高',
@@ -787,8 +1058,6 @@ mod imp {
         Ok(None)
     }
 
-    /// Fallback reading for an unknown/OOV token: walk character by character,
-    /// turning kana, digits, ASCII letters, and single kanji into katakana/morae.
     fn fallback_reading(seg: &Segmenter, surface: &str) -> Result<Vec<Mora>> {
         let chars: Vec<char> = surface.chars().collect();
         let mut out = Vec::new();
@@ -882,9 +1151,22 @@ mod imp {
         pub start: usize,
         pub end: usize,
         pub is_boundary_block: bool,
+        pub is_particle: bool,
+        pub is_aux: bool,
+        pub is_tail_kana: bool,
         pub is_bad_start: bool,
         pub is_bad_end: bool,
         pub is_common_word: bool,
+        is_verb_conj: bool,
+        is_verb: bool,
+        is_case_particle: bool,
+        is_stray_tail: bool,
+        is_object_particle: bool,
+        is_verb_continuation: bool,
+        /// If IPADIC fused a trailing お/を/わ/は with a following single-char
+        /// particle (e.g. お + の -> おの), store the first kana's mora so a
+        /// preceding window can cleanly absorb only the first char.
+        merged_tail_mora: Option<Mora>,
         morae: Vec<Mora>,
         alt_morae: Vec<Vec<Mora>>,
     }
@@ -928,6 +1210,7 @@ mod imp {
             .segment(Cow::Borrowed(text))
             .map_err(|e| format!("lindera segment error: {e}"))?;
         let mut out = Vec::with_capacity(raw_tokens.len());
+        let mut alt_cache: HashMap<(&str, Vec<Mora>), Vec<Vec<Mora>>> = HashMap::new();
         let mut cursor = 0usize;
         for mut tok in raw_tokens {
             while cursor < b.len() && b[cursor] < tok.byte_start {
@@ -951,14 +1234,27 @@ mod imp {
             let pron = details.get(8).copied().unwrap_or("*");
 
             let is_boundary_block = pos1 == "記号" || surface.chars().any(is_ja_punct_char);
+            let is_particle = pos1 == "助詞";
+            let is_aux = pos1 == "助動詞";
+            let is_tail_kana = matches!(surface, "お" | "を" | "わ" | "は");
+            let merged_tail_mora = {
+                let mut cs = surface.chars();
+                match (cs.next(), cs.next(), cs.next()) {
+                    (
+                        Some(c1 @ ('お' | 'を' | 'わ' | 'は')),
+                        Some('の' | 'が' | 'は' | 'を' | 'に' | 'で' | 'と' | 'も' | 'や' | 'へ'),
+                        None,
+                    ) => base_kana_mora(to_katakana(c1)),
+                    _ => None,
+                }
+            };
             let is_bad_start = matches!(pos1, "助詞" | "助動詞" | "接続詞" | "連体詞" | "記号");
-            // A non-terminal verb inflection (e.g. 出て's 出) cannot end a proper-noun window.
-            let incomplete_verb = pos1 == "動詞" && conj_form != "基本形" && conj_form != "*";
-            let is_bad_end = incomplete_verb
-                || matches!(
-                    pos1,
-                    "助詞" | "助動詞" | "接頭詞" | "接続詞" | "連体詞" | "記号"
-                );
+            let is_verb_conj = pos1 == "動詞" && conj_form != "基本形" && conj_form != "*";
+            let is_verb_continuation = pos1 == "助動詞" || (pos1 == "助詞" && pos2 == "接続助詞");
+            let is_bad_end = matches!(
+                pos1,
+                "助詞" | "助動詞" | "接頭詞" | "接続詞" | "連体詞" | "記号"
+            );
             let is_common_word = is_known
                 && (matches!(
                     pos1,
@@ -977,14 +1273,13 @@ mod imp {
 
             let morae = if is_boundary_block {
                 vec![]
-            } else if pos1 == "助詞" && surface == "は" {
+            } else if is_particle && surface == "は" {
                 kana_to_morae("ワ")
-            } else if pos1 == "助詞" && surface == "へ" {
+            } else if is_particle && surface == "へ" {
                 kana_to_morae("エ")
-            } else if pos1 == "助詞" && surface == "を" {
+            } else if is_particle && surface == "を" {
                 kana_to_morae("オ")
             } else if surface.bytes().all(|x| x.is_ascii_alphanumeric()) {
-                // Always read ASCII letters and digits in Japanese.
                 fallback_reading(seg, surface)?
             } else if !pron.is_empty() && pron != "*" {
                 kana_to_morae(pron)
@@ -994,29 +1289,74 @@ mod imp {
                 fallback_reading(seg, surface)?
             };
 
-            let alt_morae = if is_boundary_block || matches!(pos1, "助詞" | "助動詞") {
+            let alt_morae = if is_boundary_block
+                || matches!(pos1, "助詞" | "助動詞")
+                || !surface.chars().any(pinyin::han)
+            {
                 vec![]
+            } else if let Some(cached) = alt_cache.get(&(surface, morae.clone())) {
+                cached.clone()
             } else {
-                lookup_alt_morae(seg, surface, &morae)
+                let computed = lookup_alt_morae(seg, surface, &morae);
+                alt_cache.insert((surface, morae.clone()), computed.clone());
+                computed
             };
 
             out.push(JaToken {
                 start,
                 end,
                 is_boundary_block,
+                is_particle,
+                is_aux,
+                is_tail_kana,
                 is_bad_start,
                 is_bad_end,
                 is_common_word,
+                is_verb_conj,
+                is_verb: is_known && pos1 == "動詞",
+                is_case_particle: is_particle
+                    && matches!(surface, "へ" | "を" | "に" | "が" | "は"),
+                is_stray_tail: false,
+                is_object_particle: is_particle && surface == "を",
+                is_verb_continuation,
+                merged_tail_mora,
                 morae,
                 alt_morae,
             });
+        }
+        // へ is only the drawn-out end of a name where grammar rules the particle out:
+        // 翔平へについて is a mishearing, 東京へは is not.
+        for i in 1..out.len() {
+            let (left, right) = (&out[i - 1], &out[i]);
+            if &text[b[left.start]..b[left.end]] == "へ"
+                && left.end == right.start
+                && matches!(
+                    &text[b[right.start]..b[right.end]],
+                    "について" | "が" | "を" | "で" | "に" | "から" | "まで"
+                )
+            {
+                out[i - 1].is_tail_kana = true;
+                out[i - 1].is_stray_tail = true;
+            }
+        }
+        // Mark conjugated verbs followed immediately by an auxiliary or conjunctive
+        // particle (e.g. 出て, 話しました) as invalid window endings; nominalized
+        // verb stems before case particles (e.g. やきについて) remain valid.
+        for idx in 0..out.len() {
+            if out[idx].is_verb_conj
+                && out
+                    .get(idx + 1)
+                    .is_some_and(|n| n.start == out[idx].end && n.is_verb_continuation)
+            {
+                out[idx].is_bad_end = true;
+            }
         }
         Ok(out)
     }
 
     fn text_to_morae(text: &str) -> Result<Vec<Mora>> {
-        // Normalize variant kanji (e.g. 髙島屋 -> 高島屋) when deriving a term's reading.
-        let normalized: String = text
+        let norm = normalize(text);
+        let normalized: String = norm
             .chars()
             .map(|c| variant_kanji(c).unwrap_or(c))
             .collect();
@@ -1031,28 +1371,64 @@ mod imp {
         Ok(out)
     }
 
-    pub fn valid_literal_span(tokens: &[JaToken], start: usize, end: usize) -> bool {
-        let Ok(first) = tokens.binary_search_by_key(&start, |t| t.start) else {
-            return false;
-        };
-        if tokens[first].is_boundary_block || tokens[first].is_bad_start {
-            return false;
+    fn is_suffix_only(seg: &Segmenter, tail: &str) -> Result<bool> {
+        if tail.is_empty() {
+            return Ok(false);
         }
+        let dict = &seg.dictionary;
+        for (end_byte, entry) in dict.prefix_dictionary.prefix(tail) {
+            if end_byte != tail.len() {
+                continue;
+            }
+            let details: Vec<&str> = dict
+                .word_details_iter(entry.word_id().id() as usize)
+                .collect();
+            let pos1 = details.first().copied().unwrap_or("*");
+            let pos2 = details.get(1).copied().unwrap_or("*");
+            if pos1 == "接尾詞" || (pos1 == "名詞" && pos2 == "接尾") {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Item 2: Japanese `convert` and literal aliases must align to token
+    /// boundaries, OR fall at the start of a single token whose remainder is a
+    /// suffix morpheme (接尾語).
+    pub fn valid_exact_span(
+        text: &str,
+        b: &[usize],
+        tokens: &[JaToken],
+        start: usize,
+        end: usize,
+    ) -> Result<bool> {
+        let Ok(first) = tokens.binary_search_by_key(&start, |t| t.start) else {
+            return Ok(false);
+        };
+        if tokens[first].is_boundary_block {
+            return Ok(false);
+        }
+        // Single-token prefix followed by a suffix morpheme.
+        if end < tokens[first].end {
+            let tail = &text[b[end]..b[tokens[first].end]];
+            return is_suffix_only(segmenter()?, tail);
+        }
+        // Full token-aligned span.
         for (idx, tok) in tokens.iter().enumerate().skip(first) {
             if tok.is_boundary_block {
-                return false;
+                return Ok(false);
             }
             if idx > first && tok.start != tokens[idx - 1].end {
-                return false;
+                return Ok(false);
             }
             if tok.end == end {
-                return !tok.is_bad_end;
+                return Ok(true);
             }
             if tok.end > end {
-                return false;
+                return Ok(false);
             }
         }
-        false
+        Ok(false)
     }
 
     fn vowel_cost(a: Vowel, b: Vowel) -> f64 {
@@ -1075,7 +1451,6 @@ mod imp {
         if a == b {
             return 0.0;
         }
-        // Voicing / semi-voicing pairs
         let voiced = matches!(
             (a, b),
             (K, G)
@@ -1116,14 +1491,12 @@ mod imp {
         if voiced {
             return 0.22;
         }
-        // し/ち, す/つ, ち/つ
         if matches!(
             (a, b),
             (Sh, Ch) | (Ch, Sh) | (S, Ts) | (Ts, S) | (Ch, Ts) | (Ts, Ch)
         ) {
             return 0.28;
         }
-        // Palatalization / glide variants
         let palatal = matches!(
             (a, b),
             (K, Ky)
@@ -1166,7 +1539,6 @@ mod imp {
         if palatal {
             return 0.30;
         }
-        // Close place / manner confusions common in Japanese ASR
         let close = matches!(
             (a, b),
             (N, D)
@@ -1249,21 +1621,85 @@ mod imp {
         }
     }
 
-    fn bounded_distance(a: &[Mora], b: &[Mora], limit: f64, row: &mut Vec<f64>) -> f64 {
-        row.resize(b.len() + 1, 0.0);
-        row[0] = 0.0;
-        for (j, &y) in b.iter().enumerate() {
-            row[j + 1] = row[j] + gap_cost(y);
+    fn sample_del_cost(s: SampleMora) -> f64 {
+        if s.from_particle {
+            f64::INFINITY
+        } else {
+            gap_cost(s.mora)
         }
-        for &x in a {
+    }
+
+    fn core_len_morae(morae: &[Mora]) -> usize {
+        morae
+            .iter()
+            .filter(|m| !matches!(m, Mora::Long | Mora::Sokuon | Mora::N))
+            .count()
+    }
+
+    fn core_len_sample(sample: &[SampleMora]) -> usize {
+        sample
+            .iter()
+            .filter(|s| !matches!(s.mora, Mora::Long | Mora::Sokuon | Mora::N))
+            .count()
+    }
+
+    fn base_tolerance(target_len: usize) -> f64 {
+        match target_len {
+            0..=2 => -1.0,
+            3 => 0.05,
+            4 => 0.14,
+            5 => 0.20,
+            6 => 0.20,
+            _ => 0.22,
+        }
+    }
+
+    fn eff_tolerance(target_len: usize, tol_scale: f64) -> f64 {
+        let base = base_tolerance(target_len);
+        if base < 0.0 {
+            return -1.0;
+        }
+        if tol_scale < 1.0 {
+            (base * tol_scale).min(0.10)
+        } else {
+            base
+        }
+    }
+
+    fn core_compatible(sc: usize, tc: usize) -> bool {
+        let d = sc.abs_diff(tc);
+        d <= 1 || (d <= 2 && d * 4 <= tc)
+    }
+
+    fn sample_sub_cost(s: SampleMora, tm: Mora) -> f64 {
+        let c = sub_cost(s.mora, tm);
+        if s.from_particle && c > 0.45 {
+            f64::INFINITY
+        } else {
+            c
+        }
+    }
+
+    fn bounded_distance_sample(
+        sample: &[SampleMora],
+        target: &[Mora],
+        limit: f64,
+        row: &mut Vec<f64>,
+    ) -> f64 {
+        row.resize(sample.len() + 1, 0.0);
+        row[0] = 0.0;
+        for (j, &s) in sample.iter().enumerate() {
+            row[j + 1] = row[j] + sample_del_cost(s);
+        }
+        for &tm in target {
             let mut prev = row[0];
-            let gx = gap_cost(x);
-            row[0] += gx;
+            let gt = gap_cost(tm);
+            row[0] += gt;
             let mut least = row[0];
-            for (j, &y) in b.iter().enumerate() {
-                let d = (prev + sub_cost(x, y))
-                    .min(row[j + 1] + gx)
-                    .min(row[j] + gap_cost(y));
+            for (j, &s) in sample.iter().enumerate() {
+                let d = (prev + sample_sub_cost(s, tm))
+                    .min(row[j + 1] + gt)
+                    .min(row[j] + sample_del_cost(s));
                 prev = row[j + 1];
                 row[j + 1] = d;
                 least = least.min(d);
@@ -1272,16 +1708,17 @@ mod imp {
                 return f64::INFINITY;
             }
         }
-        row[b.len()]
+        row[sample.len()]
     }
 
     pub struct Sound {
+        surface: String,
         targets: Vec<Vec<Mora>>,
-        pub max_morae: usize,
     }
 
     impl Sound {
         pub fn new(alias: &str, readings: &[String]) -> Result<Self> {
+            let surface = normalize(alias);
             let mut targets = Vec::new();
             if !readings.is_empty() {
                 for r in readings.iter().filter(|s| !s.is_empty()) {
@@ -1291,19 +1728,39 @@ mod imp {
                     }
                 }
             } else {
-                let m = text_to_morae(alias)?;
+                let m = text_to_morae(&surface)?;
                 if !m.is_empty() {
                     targets.push(m);
                 }
             }
-            let max_morae = targets.iter().map(Vec::len).max().unwrap_or(0);
-            Ok(Self { targets, max_morae })
+            Ok(Self { surface, targets })
         }
 
-        fn error(&self, sample: &[Mora], tol_scale: f64, row: &mut Vec<f64>) -> Option<f64> {
+        fn exact_error(
+            &self,
+            sample: &[SampleMora],
+            tol_scale: f64,
+            row: &mut Vec<f64>,
+        ) -> Option<f64> {
+            let sc = core_len_sample(sample);
             let mut best: Option<f64> = None;
             for target in &self.targets {
-                if let Some(e) = compare_morae(sample, target, tol_scale, row) {
+                let tc = core_len_morae(target);
+                if !core_compatible(sc, tc) {
+                    continue;
+                }
+                let tol = eff_tolerance(target.len(), tol_scale);
+                if tol < 0.0 {
+                    continue;
+                }
+                let max_len = sample.len().max(target.len());
+                let limit = tol * max_len as f64 + 1e-9;
+                if sample.len().abs_diff(target.len()) as f64 * 0.20 > limit {
+                    continue;
+                }
+                let dist = bounded_distance_sample(sample, target, limit, row);
+                if dist <= limit {
+                    let e = dist / max_len as f64;
                     best = Some(best.map_or(e, |b| b.min(e)));
                 }
             }
@@ -1311,15 +1768,238 @@ mod imp {
         }
     }
 
-    fn core_len(morae: &[Mora]) -> usize {
-        morae
-            .iter()
-            .filter(|m| !matches!(m, Mora::Long | Mora::Sokuon | Mora::N))
-            .count()
+    struct TrieNode {
+        mora: Option<Mora>,
+        children: Vec<usize>,
+        min_len: usize,
+        max_len: usize,
+        min_core: usize,
+        max_core: usize,
+        max_base_tol: f64,
+        entries: Vec<(usize, usize, usize)>, // (item_idx, target_len, target_core)
     }
 
-    fn compare_morae(
-        sample: &[Mora],
+    impl TrieNode {
+        fn new(mora: Option<Mora>) -> Self {
+            Self {
+                mora,
+                children: Vec::new(),
+                min_len: usize::MAX,
+                max_len: 0,
+                min_core: usize::MAX,
+                max_core: 0,
+                max_base_tol: 0.0,
+                entries: Vec::new(),
+            }
+        }
+    }
+
+    /// Prefix-sharing Mora Trie with length/core/DP lower-bound pruning.
+    /// Produces mathematically identical results to brute-force comparison while
+    /// sharing DP prefixes across all targets and pruning whole subtrees early.
+    pub struct Index {
+        nodes: Vec<TrieNode>,
+        pub max_morae: usize,
+    }
+
+    impl Index {
+        pub fn build(items: &[Item]) -> Self {
+            let mut nodes = vec![TrieNode::new(None)];
+            let mut max_morae = 0usize;
+
+            for (item_idx, item) in items.iter().enumerate() {
+                let crate::Sound::Ja(sound) = &item.sound else {
+                    continue;
+                };
+                for target in &sound.targets {
+                    if target.len() < 3 {
+                        continue;
+                    }
+                    let tlen = target.len();
+                    let tcore = core_len_morae(target);
+                    let tol = base_tolerance(tlen);
+                    max_morae = max_morae.max(tlen);
+
+                    let mut cur = 0usize;
+                    let mut path = Vec::with_capacity(tlen + 1);
+                    path.push(cur);
+                    for &m in target {
+                        let next = nodes[cur]
+                            .children
+                            .iter()
+                            .copied()
+                            .find(|&c| nodes[c].mora == Some(m));
+                        cur = match next {
+                            Some(id) => id,
+                            None => {
+                                let id = nodes.len();
+                                nodes.push(TrieNode::new(Some(m)));
+                                nodes[cur].children.push(id);
+                                id
+                            }
+                        };
+                        path.push(cur);
+                    }
+                    nodes[cur].entries.push((item_idx, tlen, tcore));
+                    for nid in path {
+                        let n = &mut nodes[nid];
+                        n.min_len = n.min_len.min(tlen);
+                        n.max_len = n.max_len.max(tlen);
+                        n.min_core = n.min_core.min(tcore);
+                        n.max_core = n.max_core.max(tcore);
+                        n.max_base_tol = n.max_base_tol.max(tol);
+                    }
+                }
+            }
+
+            Self { nodes, max_morae }
+        }
+
+        fn search(
+            &self,
+            sample: &[SampleMora],
+            tol_scale: f64,
+            allowed: &[bool],
+            items: &[Item],
+            dp_stack: &mut Vec<Vec<f64>>,
+            out: &mut Vec<(usize, f64)>,
+        ) {
+            if self.max_morae == 0 || sample.len() < 3 {
+                return;
+            }
+            let slen = sample.len();
+            let sc = core_len_sample(sample);
+            if dp_stack.is_empty() {
+                dp_stack.push(Vec::new());
+            }
+            let row0 = &mut dp_stack[0];
+            row0.resize(slen + 1, 0.0);
+            row0[0] = 0.0;
+            for (j, &s) in sample.iter().enumerate() {
+                row0[j + 1] = row0[j] + sample_del_cost(s);
+            }
+            let root = &self.nodes[0];
+            for &child in &root.children {
+                self.dfs(
+                    child, 1, sample, slen, sc, tol_scale, allowed, items, dp_stack, out,
+                );
+            }
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn dfs(
+            &self,
+            node_id: usize,
+            depth: usize,
+            sample: &[SampleMora],
+            slen: usize,
+            sc: usize,
+            tol_scale: f64,
+            allowed: &[bool],
+            items: &[Item],
+            dp_stack: &mut Vec<Vec<f64>>,
+            out: &mut Vec<(usize, f64)>,
+        ) {
+            let node = &self.nodes[node_id];
+            let sub_tol = if tol_scale < 1.0 {
+                (node.max_base_tol * tol_scale).min(0.10)
+            } else {
+                node.max_base_tol
+            };
+            let sub_limit = sub_tol * slen.max(node.max_len) as f64 + 1e-9;
+
+            // Exact length-range lower-bound pruning.
+            let min_len_diff = if slen < node.min_len {
+                node.min_len - slen
+            } else {
+                slen.saturating_sub(node.max_len)
+            };
+            if min_len_diff as f64 * 0.20 > sub_limit {
+                return;
+            }
+            // Exact core-length lower-bound pruning.
+            let min_core_diff = if sc < node.min_core {
+                node.min_core - sc
+            } else {
+                sc.saturating_sub(node.max_core)
+            };
+            if min_core_diff > 2 || (min_core_diff == 2 && 8 > node.max_core) {
+                return;
+            }
+
+            let Some(tm) = node.mora else {
+                return;
+            };
+            if dp_stack.len() <= depth {
+                dp_stack.push(vec![0.0; slen + 1]);
+            }
+            let (left_slice, right_slice) = dp_stack.split_at_mut(depth);
+            let prev_row = &left_slice[depth - 1];
+            let cur_row = &mut right_slice[0];
+            cur_row.resize(slen + 1, 0.0);
+
+            let gt = gap_cost(tm);
+            cur_row[0] = prev_row[0] + gt;
+            let mut least = cur_row[0];
+            for (j, &s) in sample.iter().enumerate() {
+                let d = (prev_row[j] + sample_sub_cost(s, tm))
+                    .min(prev_row[j + 1] + gt)
+                    .min(cur_row[j] + sample_del_cost(s));
+                cur_row[j + 1] = d;
+                least = least.min(d);
+            }
+            if least > sub_limit {
+                return;
+            }
+
+            if !node.entries.is_empty() {
+                let dist = cur_row[slen];
+                for &(item_idx, tlen, tcore) in &node.entries {
+                    let item = &items[item_idx];
+                    if !allowed[item.id] || !core_compatible(sc, tcore) {
+                        continue;
+                    }
+                    let tol = eff_tolerance(tlen, tol_scale);
+                    let max_len = slen.max(tlen);
+                    let limit = tol * max_len as f64 + 1e-9;
+                    if dist <= limit {
+                        out.push((item_idx, dist / max_len as f64));
+                    }
+                }
+            }
+
+            for &child in &node.children {
+                self.dfs(
+                    child,
+                    depth + 1,
+                    sample,
+                    slen,
+                    sc,
+                    tol_scale,
+                    allowed,
+                    items,
+                    dp_stack,
+                    out,
+                );
+            }
+        }
+    }
+
+    pub fn expand(_term: &str, _cfg: &mut Config) -> Result<()> {
+        Ok(())
+    }
+
+    fn residual_tolerance(rem_len: usize, tol_scale: f64) -> f64 {
+        match rem_len {
+            0 => -1.0,
+            // Short 1-2 mora residuals (e.g. 駅, 方, 法, 名, 橋) require exact homophone.
+            1..=2 => 0.0,
+            _ => eff_tolerance(rem_len, tol_scale),
+        }
+    }
+
+    fn compare_residual_morae(
+        sample: &[SampleMora],
         target: &[Mora],
         tol_scale: f64,
         row: &mut Vec<f64>,
@@ -1327,65 +2007,536 @@ mod imp {
         if sample.is_empty() || target.is_empty() {
             return None;
         }
-        let sc = core_len(sample);
-        let tc = core_len(target);
-        let core_diff = sc.abs_diff(tc);
-        if core_diff > 1 && (core_diff > 2 || core_diff * 4 > tc) {
+        let tol = residual_tolerance(target.len(), tol_scale);
+        if tol < 0.0 {
+            return None;
+        }
+        let sc = core_len_sample(sample);
+        let tc = core_len_morae(target);
+        if target.len() <= 2 {
+            if sc != tc {
+                return None;
+            }
+        } else if !core_compatible(sc, tc) {
             return None;
         }
         let max_len = sample.len().max(target.len());
-        let base_tol: f64 = match target.len() {
-            0..=2 => return None,
-            3 => 0.05,
-            4 => 0.14,
-            5 => 0.20,
-            6 => 0.20,
-            _ => 0.22,
-        };
-        let tolerance = if tol_scale < 1.0 {
-            (base_tol * tol_scale).min(0.10)
-        } else {
-            base_tol
-        };
-        let limit = tolerance * max_len as f64 + 1e-9;
-        let diff = sample.len().abs_diff(target.len());
-        if diff as f64 * 0.20 > limit {
+        let limit = tol * max_len as f64 + 1e-9;
+        if sample.len().abs_diff(target.len()) as f64 * 0.20 > limit {
             return None;
         }
-        let dist = bounded_distance(sample, target, limit, row);
-        if dist > limit {
-            return None;
+        let dist = bounded_distance_sample(sample, target, limit, row);
+        (dist <= limit).then_some(dist / max_len as f64)
+    }
+
+    fn collect_segment_mora_options(tokens: &[JaToken]) -> Vec<Vec<Mora>> {
+        let mut primary = Vec::new();
+        for tok in tokens {
+            for &m in &tok.morae {
+                push_mora(&mut primary, m);
+            }
         }
-        Some(dist / max_len as f64)
+        let mut opts = vec![primary];
+        for (k, tok) in tokens.iter().enumerate() {
+            for alt in &tok.alt_morae {
+                let mut buf = Vec::new();
+                for (idx, t) in tokens.iter().enumerate() {
+                    let src = if idx == k { alt } else { &t.morae };
+                    for &m in src {
+                        push_mora(&mut buf, m);
+                    }
+                }
+                if !buf.is_empty() && !opts.contains(&buf) {
+                    opts.push(buf);
+                }
+            }
+        }
+        opts
     }
 
-    pub fn expand(_term: &str, _cfg: &mut Config) -> Result<()> {
-        Ok(())
+    fn derive_target_residuals(
+        sound: &Sound,
+        prefix_opts: &[Vec<Mora>],
+        suffix_opts: &[Vec<Mora>],
+        target_rem_str: &str,
+    ) -> Result<Vec<Vec<Mora>>> {
+        let mut out = Vec::new();
+        let has_pre = !prefix_opts.is_empty();
+        let has_suf = !suffix_opts.is_empty();
+        for target in &sound.targets {
+            let pre_lens: Vec<usize> = if has_pre {
+                prefix_opts
+                    .iter()
+                    .filter(|p| !p.is_empty() && target.starts_with(p))
+                    .map(Vec::len)
+                    .collect()
+            } else {
+                vec![0]
+            };
+            let suf_lens: Vec<usize> = if has_suf {
+                suffix_opts
+                    .iter()
+                    .filter(|s| !s.is_empty() && target.ends_with(s))
+                    .map(Vec::len)
+                    .collect()
+            } else {
+                vec![0]
+            };
+            for &pl in &pre_lens {
+                for &sl in &suf_lens {
+                    if pl + sl < target.len() {
+                        let slice = target[pl..target.len() - sl].to_vec();
+                        if !slice.is_empty() && !out.contains(&slice) {
+                            out.push(slice);
+                        }
+                    }
+                }
+            }
+        }
+        if out.is_empty() {
+            let m = text_to_morae(target_rem_str)?;
+            if !m.is_empty() {
+                out.push(m);
+            }
+        }
+        Ok(out)
     }
 
-    pub fn fuzzy(scan: &mut Scan, items: &[Item], tokens: &[JaToken]) -> Result<()> {
-        let targets: Vec<(&Item, &Sound)> = items
-            .iter()
-            .filter_map(|item| {
-                let crate::Sound::Ja(sound) = &item.sound else {
-                    return None;
-                };
-                (scan.allowed[item.id] && !sound.targets.is_empty()).then_some((item, sound))
-            })
-            .collect();
-        if targets.is_empty() || tokens.is_empty() {
+    /// Rules 1, 2, 4, 5: When a candidate window shares a kanji literal prefix
+    /// or suffix with the target term/alias, verify the differing residual segment
+    /// independently against its own length-appropriate tolerance, particle rules,
+    /// and common-word guard.
+    #[allow(clippy::too_many_arguments)]
+    fn residual_guard(
+        norm_text: &str,
+        norm_b: &[usize],
+        tokens: &[JaToken],
+        i: usize,
+        best_j: usize,
+        best_end: usize,
+        sound: &Sound,
+        aux_row: &mut Vec<f64>,
+    ) -> Result<bool> {
+        let win_start_byte = norm_b[tokens[i].start];
+        let win_end_byte = norm_b[best_end];
+        let win_str = &norm_text[win_start_byte..win_end_byte];
+        let target_surf = sound.surface.as_str();
+        if win_str == target_surf {
+            return Ok(true);
+        }
+
+        let is_fused_tail = best_end != tokens[best_j].end;
+        let full_end_j = if is_fused_tail { best_j - 1 } else { best_j };
+
+        // 1. Try token-aligned literal prefix & suffix sharing (at least one kanji).
+        let mut pre_tok_end: Option<usize> = None; // inclusive token index
+        for p in i..=full_end_j {
+            if !is_fused_tail && p == full_end_j {
+                break;
+            }
+            let prefix = &norm_text[win_start_byte..norm_b[tokens[p].end]];
+            if prefix.len() < target_surf.len()
+                && target_surf.starts_with(prefix)
+                && prefix.chars().any(pinyin::han)
+            {
+                pre_tok_end = Some(p);
+            }
+        }
+
+        let rem_tok_start = pre_tok_end.map_or(i, |p| p + 1);
+        let pre_bytes = pre_tok_end.map_or(0, |p| norm_b[tokens[p].end] - win_start_byte);
+
+        let mut suf_tok_start: Option<usize> = None; // inclusive token index
+        if !is_fused_tail && rem_tok_start <= full_end_j {
+            for s in (rem_tok_start + 1)..=full_end_j {
+                let suffix = &norm_text[norm_b[tokens[s].start]..win_end_byte];
+                if pre_bytes + suffix.len() < target_surf.len()
+                    && target_surf[pre_bytes..].ends_with(suffix)
+                    && suffix.chars().any(pinyin::han)
+                {
+                    suf_tok_start = Some(s);
+                    break;
+                }
+            }
+        }
+
+        if pre_tok_end.is_some() || suf_tok_start.is_some() {
+            let rem_tok_end_incl = suf_tok_start.map_or(full_end_j, |s| s - 1);
+            let suf_bytes = suf_tok_start.map_or(0, |s| win_end_byte - norm_b[tokens[s].start]);
+            let target_rem_str = &target_surf[pre_bytes..target_surf.len() - suf_bytes];
+            if target_rem_str.is_empty() {
+                return Ok(false);
+            }
+
+            let prefix_opts = match pre_tok_end {
+                Some(p) => collect_segment_mora_options(&tokens[i..=p]),
+                None => vec![],
+            };
+            let suffix_opts = match suf_tok_start {
+                Some(s) => collect_segment_mora_options(&tokens[s..=full_end_j]),
+                None => vec![],
+            };
+            let target_rems =
+                derive_target_residuals(sound, &prefix_opts, &suffix_opts, target_rem_str)?;
+            if target_rems.is_empty() {
+                return Ok(false);
+            }
+
+            // Build sample residual morae (preserving fused tail kana if present).
+            let rem_slice = if rem_tok_start <= rem_tok_end_incl {
+                &tokens[rem_tok_start..=rem_tok_end_incl]
+            } else {
+                &[]
+            };
+            let mut rem_sample: Vec<SampleMora> = Vec::new();
+            for (idx, tok) in rem_slice.iter().enumerate() {
+                let is_absorbed_tail = !is_fused_tail
+                    && suf_tok_start.is_none()
+                    && rem_tok_start + idx == full_end_j
+                    && tok.is_tail_kana
+                    && tokens
+                        .get(full_end_j + 1)
+                        .is_some_and(|n| n.start == tok.end && n.is_particle);
+                let fp = tok.is_particle && !is_absorbed_tail;
+                for &m in &tok.morae {
+                    push_sample_mora(&mut rem_sample, m, fp);
+                }
+            }
+            if is_fused_tail && let Some(tm) = tokens[best_j].merged_tail_mora {
+                push_sample_mora(&mut rem_sample, tm, false);
+            }
+
+            let mut best_rem_err: Option<f64> = None;
+            for tr in &target_rems {
+                if let Some(e) = compare_residual_morae(&rem_sample, tr, 1.0, aux_row) {
+                    best_rem_err = Some(best_rem_err.map_or(e, |b| b.min(e)));
+                }
+            }
+            // Also check single-token IPADIC alternate readings within the residual segment.
+            let mut alt_rem = Vec::new();
+            for (k, tok) in rem_slice.iter().enumerate() {
+                if tok.alt_morae.is_empty() {
+                    continue;
+                }
+                for alt in &tok.alt_morae {
+                    alt_rem.clear();
+                    for (idx, t) in rem_slice.iter().enumerate() {
+                        let fp = t.is_particle;
+                        let src = if idx == k { alt } else { &t.morae };
+                        for &m in src {
+                            push_sample_mora(&mut alt_rem, m, fp);
+                        }
+                    }
+                    if is_fused_tail && let Some(tm) = tokens[best_j].merged_tail_mora {
+                        push_sample_mora(&mut alt_rem, tm, false);
+                    }
+                    for tr in &target_rems {
+                        if let Some(e) = compare_residual_morae(&alt_rem, tr, 0.45, aux_row) {
+                            best_rem_err = Some(best_rem_err.map_or(e, |b| b.min(e)));
+                        }
+                    }
+                }
+            }
+
+            let Some(rem_err) = best_rem_err else {
+                return Ok(false);
+            };
+            let is_exact_homophone = rem_err <= 1e-9;
+
+            // Rule 2: Residual contains particle or auxiliary verb without matching kana
+            // in the target residual -> reject unless exact homophone (e.g. 星の源 -> 星野源).
+            let rem_has_particle_or_aux = rem_slice.iter().enumerate().any(|(idx, tok)| {
+                let is_absorbed_tail = !is_fused_tail
+                    && suf_tok_start.is_none()
+                    && rem_tok_start + idx == full_end_j
+                    && tok.is_tail_kana
+                    && tokens
+                        .get(full_end_j + 1)
+                        .is_some_and(|n| n.start == tok.end && n.is_particle);
+                (tok.is_particle && !is_absorbed_tail) || tok.is_aux
+            });
+            if rem_has_particle_or_aux
+                && !target_rem_str.chars().any(is_kana)
+                && !is_exact_homophone
+            {
+                return Ok(false);
+            }
+
+            // Rule 4: Residual is a single known common dictionary word and not exact homophone.
+            if !is_fused_tail
+                && rem_slice.len() == 1
+                && rem_slice[0].is_common_word
+                && !is_exact_homophone
+            {
+                return Ok(false);
+            }
+            return Ok(true);
+        }
+
+        // 2. Compound-token fallback (e.g. 東京港 vs 東京駅, 会社名 vs 会社法,
+        // 日本人観光 vs 日本銀行 when a compound token embeds the target's kanji
+        // prefix/suffix without splitting on the same boundary).
+        if !is_fused_tail {
+            let mut win_morae = Vec::new();
+            for tok in &tokens[i..=full_end_j] {
+                for &m in &tok.morae {
+                    push_sample_mora(&mut win_morae, m, tok.is_particle);
+                }
+            }
+            let win_plain: Vec<Mora> = win_morae.iter().map(|s| s.mora).collect();
+
+            let tb = boundaries(target_surf);
+            let t_toks = tokenize(target_surf, &tb)?;
+            if t_toks.len() >= 2 {
+                // Prefix of target tokens shared with window
+                let mut split_pre: Option<usize> = None;
+                for p in 0..t_toks.len() - 1 {
+                    let prefix = &target_surf[..tb[t_toks[p].end]];
+                    if prefix.len() < win_str.len()
+                        && win_str.starts_with(prefix)
+                        && prefix.chars().any(pinyin::han)
+                    {
+                        split_pre = Some(p);
+                    }
+                }
+                if let Some(p) = split_pre {
+                    let pre_len = tb[t_toks[p].end];
+                    let win_rem = &win_str[pre_len..];
+                    let tgt_rem = &target_surf[pre_len..];
+                    return check_compound_residual(
+                        &win_morae,
+                        &win_plain,
+                        win_rem,
+                        tgt_rem,
+                        sound,
+                        &collect_segment_mora_options(&t_toks[..=p]),
+                        &[],
+                        aux_row,
+                    );
+                }
+                // Suffix of target tokens shared with window
+                let mut split_suf: Option<usize> = None;
+                for s in 1..t_toks.len() {
+                    let suffix = &target_surf[tb[t_toks[s].start]..];
+                    if suffix.len() < win_str.len()
+                        && win_str.ends_with(suffix)
+                        && suffix.chars().any(pinyin::han)
+                    {
+                        split_suf = Some(s);
+                        break;
+                    }
+                }
+                if let Some(s) = split_suf {
+                    let suf_bytes = target_surf.len() - tb[t_toks[s].start];
+                    let win_rem = &win_str[..win_str.len() - suf_bytes];
+                    let tgt_rem = &target_surf[..target_surf.len() - suf_bytes];
+                    return check_compound_residual(
+                        &win_morae,
+                        &win_plain,
+                        win_rem,
+                        tgt_rem,
+                        sound,
+                        &[],
+                        &collect_segment_mora_options(&t_toks[s..]),
+                        aux_row,
+                    );
+                }
+            }
+
+            // 2b. Shared >= 2-kanji compound prefix/suffix even when IPADIC stores
+            // both the target and the leading/trailing window word as single tokens
+            // (e.g. 日本人+観光 vs single-token 日本銀行). Only splits when the
+            // shared prefix/suffix reading aligns with both window and target morae.
+            let mut common_pre_ends = Vec::new();
+            let mut byte_pos = 0usize;
+            for (wc, tc) in win_str.chars().zip(target_surf.chars()) {
+                if wc != tc {
+                    break;
+                }
+                byte_pos += wc.len_utf8();
+                if byte_pos < win_str.len() && byte_pos < target_surf.len() {
+                    common_pre_ends.push(byte_pos);
+                }
+            }
+            for &end_b in common_pre_ends.iter().rev() {
+                let pre = &win_str[..end_b];
+                if pre.chars().filter(|&c| pinyin::han(c)).count() < 2 {
+                    break;
+                }
+                let pb = boundaries(pre);
+                let p_toks = tokenize(pre, &pb)?;
+                let pre_opts = collect_segment_mora_options(&p_toks);
+                let aligns = pre_opts.iter().any(|p| {
+                    !p.is_empty()
+                        && p.len() < win_plain.len()
+                        && win_plain.starts_with(p)
+                        && sound
+                            .targets
+                            .iter()
+                            .any(|t| p.len() < t.len() && t.starts_with(p))
+                });
+                if aligns {
+                    return check_compound_residual(
+                        &win_morae,
+                        &win_plain,
+                        &win_str[end_b..],
+                        &target_surf[end_b..],
+                        sound,
+                        &pre_opts,
+                        &[],
+                        aux_row,
+                    );
+                }
+            }
+
+            let mut common_suf_lens = Vec::new();
+            let mut suf_bytes = 0usize;
+            for (wc, tc) in win_str.chars().rev().zip(target_surf.chars().rev()) {
+                if wc != tc {
+                    break;
+                }
+                suf_bytes += wc.len_utf8();
+                if suf_bytes < win_str.len() && suf_bytes < target_surf.len() {
+                    common_suf_lens.push(suf_bytes);
+                }
+            }
+            for &suf_b in common_suf_lens.iter().rev() {
+                let suf = &win_str[win_str.len() - suf_b..];
+                if suf.chars().filter(|&c| pinyin::han(c)).count() < 2 {
+                    break;
+                }
+                let sb = boundaries(suf);
+                let s_toks = tokenize(suf, &sb)?;
+                let suf_opts = collect_segment_mora_options(&s_toks);
+                let aligns = suf_opts.iter().any(|s| {
+                    !s.is_empty()
+                        && s.len() < win_plain.len()
+                        && win_plain.ends_with(s)
+                        && sound
+                            .targets
+                            .iter()
+                            .any(|t| s.len() < t.len() && t.ends_with(s))
+                });
+                if aligns {
+                    return check_compound_residual(
+                        &win_morae,
+                        &win_plain,
+                        &win_str[..win_str.len() - suf_b],
+                        &target_surf[..target_surf.len() - suf_b],
+                        sound,
+                        &[],
+                        &suf_opts,
+                        aux_row,
+                    );
+                }
+            }
+        }
+
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn check_compound_residual(
+        win_morae: &[SampleMora],
+        win_plain: &[Mora],
+        win_rem: &str,
+        tgt_rem: &str,
+        sound: &Sound,
+        prefix_opts: &[Vec<Mora>],
+        suffix_opts: &[Vec<Mora>],
+        aux_row: &mut Vec<f64>,
+    ) -> Result<bool> {
+        let target_rems = derive_target_residuals(sound, prefix_opts, suffix_opts, tgt_rem)?;
+        if target_rems.is_empty() {
+            return Ok(false);
+        }
+        let mut sample_rems: Vec<Vec<SampleMora>> = Vec::new();
+        for p in prefix_opts {
+            if !p.is_empty() && p.len() < win_plain.len() && win_plain.starts_with(p) {
+                sample_rems.push(win_morae[p.len()..].to_vec());
+            }
+        }
+        for s in suffix_opts {
+            if !s.is_empty() && s.len() < win_plain.len() && win_plain.ends_with(s) {
+                sample_rems.push(win_morae[..win_morae.len() - s.len()].to_vec());
+            }
+        }
+        let wb = boundaries(win_rem);
+        let w_toks = tokenize(win_rem, &wb)?;
+        if sample_rems.is_empty() {
+            if w_toks.is_empty() {
+                return Ok(false);
+            }
+            let mut rem_sample = Vec::new();
+            for tok in &w_toks {
+                for &m in &tok.morae {
+                    push_sample_mora(&mut rem_sample, m, tok.is_particle);
+                }
+            }
+            sample_rems.push(rem_sample);
+        }
+        let mut best_err: Option<f64> = None;
+        for sr in &sample_rems {
+            for tr in &target_rems {
+                if let Some(e) = compare_residual_morae(sr, tr, 1.0, aux_row) {
+                    best_err = Some(best_err.map_or(e, |b| b.min(e)));
+                }
+            }
+        }
+        let Some(err) = best_err else {
+            return Ok(false);
+        };
+        if err > 1e-9 {
+            if w_toks.iter().any(|t| t.is_particle || t.is_aux) && !tgt_rem.chars().any(is_kana) {
+                return Ok(false);
+            }
+            if w_toks.len() == 1 && w_toks[0].is_common_word {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn fuzzy(
+        scan: &mut Scan,
+        norm_text: &str,
+        norm_b: &[usize],
+        items: &[Item],
+        index: &Index,
+        tokens: &[JaToken],
+        norm_busy: &[bool],
+        orig_pos: &[usize],
+    ) -> Result<()> {
+        if index.max_morae == 0 || tokens.is_empty() {
             return Ok(());
         }
-        let max_morae = targets.iter().map(|(_, s)| s.max_morae).max().unwrap_or(0) + 3;
-        let mut row = Vec::new();
-        let mut window_morae = Vec::with_capacity(max_morae + 4);
-        let mut alt_buf = Vec::with_capacity(max_morae + 4);
+        let max_window_morae = index.max_morae + 3;
+        let mut dp_stack: Vec<Vec<f64>> = Vec::with_capacity(max_window_morae + 2);
+        let mut window_morae: Vec<SampleMora> = Vec::with_capacity(max_window_morae + 4);
+        let mut alt_buf: Vec<SampleMora> = Vec::with_capacity(max_window_morae + 4);
+        let mut hits: Vec<(usize, f64)> = Vec::new();
+        let mut aux_row: Vec<f64> = Vec::new();
+
+        #[derive(Clone, Copy)]
+        struct SpanCand {
+            end_pos: usize,
+            tok_j: usize,
+            item_idx: usize,
+            err: f64,
+            prev_end: Option<usize>,
+        }
+
         for i in 0..tokens.len() {
             if tokens[i].is_boundary_block || tokens[i].is_bad_start {
                 continue;
             }
             let start = tokens[i].start;
             window_morae.clear();
+
+            // Per starting token `i`, track all candidate matches by term id.
+            let mut per_term: HashMap<usize, Vec<SpanCand>> = HashMap::new();
+
             for j in i..tokens.len() {
                 if tokens[j].is_boundary_block {
                     break;
@@ -1393,32 +2544,117 @@ mod imp {
                 if j > i && tokens[j].start != tokens[j - 1].end {
                     break;
                 }
-                for &m in &tokens[j].morae {
-                    push_mora(&mut window_morae, m);
-                }
-                if window_morae.len() > max_morae {
+                // 東京へ行く is a clause, however close it sounds to 東京駅.
+                if j > i && tokens[j].is_verb && tokens[j - 1].is_case_particle {
                     break;
                 }
-                // Never swallow a trailing particle, auxiliary verb, prefix, etc.
-                if tokens[j].is_bad_end {
+                // Names do not contain を before an ordinary word: ことを気 is not 京都駅.
+                if j > i && tokens[j].is_common_word && tokens[j - 1].is_object_particle {
+                    break;
+                }
+                let tail_before_particle = j > i
+                    && tokens[j].is_tail_kana
+                    && tokens
+                        .get(j + 1)
+                        .is_some_and(|n| n.start == tokens[j].end && n.is_particle);
+
+                let cur_from_particle = tokens[j].is_particle && !tail_before_particle;
+                let prev_len = window_morae.len();
+                for &m in &tokens[j].morae {
+                    push_sample_mora(&mut window_morae, m, cur_from_particle);
+                }
+                if window_morae.len() > max_window_morae {
+                    break;
+                }
+
+                let valid_end = if !tokens[j].is_bad_end {
+                    !(i == j && tokens[i].is_common_word)
+                } else {
+                    tail_before_particle
+                };
+                if !valid_end {
+                    if tokens[j].is_particle && !cur_from_particle {
+                        for sm in &mut window_morae[prev_len..] {
+                            sm.from_particle = true;
+                        }
+                    }
                     continue;
                 }
-                // Never replace a window that is just a single known common noun/verb token.
-                if i == j && tokens[i].is_common_word {
-                    continue;
-                }
+
                 let end = tokens[j].end;
-                if scan.busy[start..end].contains(&true) {
+                let prev_end = if tail_before_particle {
+                    Some(tokens[j - 1].end)
+                } else {
+                    None
+                };
+                if norm_busy[start..end].contains(&true) {
+                    if tokens[j].is_particle && !cur_from_particle {
+                        for sm in &mut window_morae[prev_len..] {
+                            sm.from_particle = true;
+                        }
+                    }
                     continue;
                 }
+
                 if window_morae.len() >= 3 {
-                    for &(item, sound) in &targets {
-                        if let Some(err) = sound.error(&window_morae, 1.0, &mut row) {
-                            scan.add(item, start, end, err);
+                    hits.clear();
+                    index.search(
+                        &window_morae,
+                        1.0,
+                        &scan.allowed,
+                        items,
+                        &mut dp_stack,
+                        &mut hits,
+                    );
+                    for &(item_idx, err) in &hits {
+                        let term_id = items[item_idx].id;
+                        per_term.entry(term_id).or_default().push(SpanCand {
+                            end_pos: end,
+                            tok_j: j,
+                            item_idx,
+                            err,
+                            prev_end,
+                        });
+                    }
+                }
+
+                // Item 5: If the next token is a fused 2-kana (お/を/わ/は + particle) like おの,
+                // evaluate absorbing only the first kana while keeping the particle intact.
+                if !tail_before_particle
+                    && let Some(next_tok) = tokens.get(j + 1)
+                    && next_tok.start == end
+                    && let Some(tail_m) = next_tok.merged_tail_mora
+                {
+                    let ext_end = end + 1;
+                    if ext_end <= norm_busy.len() && !norm_busy[start..ext_end].contains(&true) {
+                        alt_buf.clear();
+                        alt_buf.extend_from_slice(&window_morae);
+                        push_sample_mora(&mut alt_buf, tail_m, false);
+                        if alt_buf.len() >= 3 && alt_buf.len() <= max_window_morae {
+                            hits.clear();
+                            index.search(
+                                &alt_buf,
+                                1.0,
+                                &scan.allowed,
+                                items,
+                                &mut dp_stack,
+                                &mut hits,
+                            );
+                            for &(item_idx, err) in &hits {
+                                let term_id = items[item_idx].id;
+                                per_term.entry(term_id).or_default().push(SpanCand {
+                                    end_pos: ext_end,
+                                    tok_j: j + 1,
+                                    item_idx,
+                                    err,
+                                    prev_end: Some(end),
+                                });
+                            }
                         }
                     }
                 }
-                // Check IPADIC homograph alternate readings (strict threshold to prevent false positives).
+
+                // Check IPADIC homograph alternate readings (strict threshold).
                 for k in i..=j {
                     if tokens[k].alt_morae.is_empty() {
                         continue;
@@ -1426,20 +2662,130 @@ mod imp {
                     for alt in &tokens[k].alt_morae {
                         alt_buf.clear();
                         for (idx, tok) in tokens[i..=j].iter().enumerate() {
+                            let is_tail_slot = tail_before_particle && i + idx == j;
+                            let fp = tok.is_particle && !is_tail_slot;
                             let src = if i + idx == k { alt } else { &tok.morae };
                             for &m in src {
-                                push_mora(&mut alt_buf, m);
+                                push_sample_mora(&mut alt_buf, m, fp);
                             }
                         }
-                        if alt_buf.len() < 3 || alt_buf.len() > max_morae {
+                        if alt_buf.len() < 3 || alt_buf.len() > max_window_morae {
                             continue;
                         }
-                        for &(item, sound) in &targets {
-                            if let Some(err) = sound.error(&alt_buf, 0.45, &mut row) {
-                                scan.add(item, start, end, err);
-                            }
+                        hits.clear();
+                        index.search(
+                            &alt_buf,
+                            0.45,
+                            &scan.allowed,
+                            items,
+                            &mut dp_stack,
+                            &mut hits,
+                        );
+                        for &(item_idx, err) in &hits {
+                            let term_id = items[item_idx].id;
+                            per_term.entry(term_id).or_default().push(SpanCand {
+                                end_pos: end,
+                                tok_j: j,
+                                item_idx,
+                                err,
+                                prev_end,
+                            });
                         }
                     }
+                }
+
+                if tokens[j].is_particle && !cur_from_particle {
+                    for sm in &mut window_morae[prev_len..] {
+                        sm.from_particle = true;
+                    }
+                }
+            }
+
+            // Item 5: Resolve best span per term for this start position `i`.
+            for cands in per_term.into_values() {
+                let mut by_end: HashMap<usize, SpanCand> = HashMap::new();
+                for cand in cands {
+                    by_end
+                        .entry(cand.end_pos)
+                        .and_modify(|e| {
+                            if cand.err < e.err {
+                                *e = cand;
+                            }
+                        })
+                        .or_insert(cand);
+                }
+
+                let valid: Vec<SpanCand> = by_end
+                    .values()
+                    .copied()
+                    .filter(|cand| match cand.prev_end {
+                        None => true,
+                        Some(pe) => by_end
+                            .get(&pe)
+                            .is_none_or(|prev| cand.err + 1e-9 < prev.err),
+                    })
+                    .collect();
+
+                let Some(&best) = valid.iter().min_by(|a, b| {
+                    a.err
+                        .partial_cmp(&b.err)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                        .then(b.end_pos.cmp(&a.end_pos))
+                }) else {
+                    continue;
+                };
+
+                // Item 5: Never leave a stray trailing kana/mora from the same name.
+                if best.err > 1e-9
+                    && best.end_pos == tokens[best.tok_j].end
+                    && let Some(next_tok) = tokens.get(best.tok_j + 1)
+                    && next_tok.start == best.end_pos
+                    && !next_tok.is_boundary_block
+                    && next_tok.is_tail_kana
+                {
+                    // Replacing the name would leave the stray sound behind.
+                    if next_tok.is_stray_tail {
+                        continue;
+                    }
+                    let crate::Sound::Ja(sound) = &items[best.item_idx].sound else {
+                        continue;
+                    };
+                    let mut ext: Vec<SampleMora> = Vec::new();
+                    for tok in &tokens[i..=best.tok_j] {
+                        for &m in &tok.morae {
+                            push_sample_mora(&mut ext, m, tok.is_particle);
+                        }
+                    }
+                    for &m in &next_tok.morae {
+                        push_sample_mora(&mut ext, m, false);
+                    }
+                    if let Some(ext_err) = sound.exact_error(&ext, 1.0, &mut aux_row)
+                        && ext_err + 1e-9 < best.err
+                    {
+                        continue;
+                    }
+                }
+
+                // Rules 1, 2, 4, 5: Shared literal prefix/suffix residual-segment check.
+                if let crate::Sound::Ja(sound) = &items[best.item_idx].sound
+                    && !residual_guard(
+                        norm_text,
+                        norm_b,
+                        tokens,
+                        i,
+                        best.tok_j,
+                        best.end_pos,
+                        sound,
+                        &mut aux_row,
+                    )?
+                {
+                    continue;
+                }
+
+                let orig_start = orig_pos[start];
+                let orig_end = orig_pos[best.end_pos];
+                if grapheme_safe(scan.text, scan.b[orig_start], scan.b[orig_end]) {
+                    scan.add(&items[best.item_idx], orig_start, orig_end, best.err);
                 }
             }
         }
@@ -1452,12 +2798,9 @@ mod imp {
 
         #[test]
         fn mora_normalization_and_particles() {
-            // Long vowel normalization: そうせき == ソーセキ, しいなりんご == シーナリンゴ
             assert_eq!(kana_to_morae("そうせき"), kana_to_morae("ソーセキ"));
             assert_eq!(kana_to_morae("しいなりんご"), kana_to_morae("シーナリンゴ"));
-            // ず/づ, じ/ぢ, お/を
             assert_eq!(kana_to_morae("ずじお"), kana_to_morae("づぢを"));
-            // Particle は/へ readings
             let text = "東京へは行く";
             let b = boundaries(text);
             let toks = tokenize(text, &b).unwrap();
@@ -1480,10 +2823,26 @@ mod imp {
             assert_eq!(ascii_alpha_to_kana("CNLingo"), "シーエヌリンゴ");
             assert_eq!(ascii_alpha_to_kana("NHK"), "エヌエイチケー");
         }
+
+        #[test]
+        fn unicode_normalization_preserves_byte_map() {
+            let decomposed = "ニンテント\u{3099}ウ";
+            let (norm, map) = normalize_with_map(decomposed);
+            assert_eq!(norm, "ニンテンドウ");
+            assert_eq!(map.len(), norm.chars().count() + 1);
+            assert_eq!(&decomposed[map[4]..map[5]], "ト\u{3099}");
+            assert_eq!(map[6], decomposed.len());
+
+            let half = "ﾆﾝﾃﾝﾄﾞｳ";
+            let (norm2, map2) = normalize_with_map(half);
+            assert_eq!(norm2, "ニンテンドウ");
+            assert_eq!(&half[map2[4]..map2[5]], "ﾄﾞ");
+            assert_eq!(map2[6], half.len());
+        }
     }
 }
 
 #[cfg(feature = "ja")]
-pub use imp::{Sound, ensure_available, expand, fuzzy};
+pub use imp::{Index, Sound, ensure_available, expand};
 #[cfg(feature = "ja")]
-pub(super) use imp::{tokenize, valid_literal_span};
+pub(super) use imp::{fuzzy, tokenize, valid_exact_span};

@@ -133,6 +133,36 @@ pub struct Options {
     pub cross_script: bool,
     pub word_guard: bool,
 }
+struct ExactTable<V> {
+    by_len: Vec<(usize, HashMap<String, Vec<V>>)>,
+}
+
+impl<V> Default for ExactTable<V> {
+    fn default() -> Self {
+        Self { by_len: Vec::new() }
+    }
+}
+
+impl<V> ExactTable<V> {
+    fn insert(&mut self, key: String, val: V) {
+        let len = key.chars().count();
+        if len == 0 {
+            return;
+        }
+        if let Some((_, map)) = self.by_len.iter_mut().find(|(l, _)| *l == len) {
+            map.entry(key).or_default().push(val);
+        } else {
+            let mut map = HashMap::new();
+            map.insert(key, vec![val]);
+            self.by_len.push((len, map));
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_len.is_empty()
+    }
+}
+
 pub struct Corrector {
     pub options: Options,
     // In auto mode, entries after this boundary carry only routed aliases.
@@ -141,7 +171,13 @@ pub struct Corrector {
     dict: Dictionary,
     items: Vec<Item>,
     protected: Vec<String>,
+    protected_by_len: Vec<(usize, std::collections::HashSet<String>)>,
     fold_map: Option<&'static words::Map>,
+    ja_index: Option<ja::Index>,
+    ko_index: Option<ko::Index>,
+    exact_aliases_cs: ExactTable<usize>,
+    exact_aliases_ci: ExactTable<usize>,
+    exact_converts: ExactTable<(usize, String)>,
 }
 impl Corrector {
     /// Accepts a JSON list of terms or a mapping to aliases or configurations.
@@ -171,6 +207,11 @@ impl Corrector {
 
         let mut items = vec![];
         let mut protected = protect.to_vec();
+        let norm_lang = |s: &str| match lang {
+            Lang::Ja => ja::normalize(s),
+            Lang::Ko => ko::normalize(s),
+            Lang::Zh | Lang::En => s.to_owned(),
+        };
         for (id, (term, cfg)) in dict.0.iter_mut().enumerate() {
             if term.is_empty() || !cfg.weight.is_finite() {
                 return Err(format!("invalid term {term:?}"));
@@ -182,7 +223,7 @@ impl Corrector {
             cfg.aliases
                 .retain(|s| !s.is_empty() && s != term && seen.insert(s.clone()));
             for s in cfg.keywords.iter_mut().chain(&mut cfg.exclude_when) {
-                *s = s.to_lowercase();
+                *s = norm_lang(s).to_lowercase();
                 if !cfg.convert.is_empty()
                     && let Some(map) = fold_map
                 {
@@ -235,6 +276,31 @@ impl Corrector {
                 Sound::En(s) => s.count,
             })
         });
+        let ja_index = (lang == Lang::Ja).then(|| ja::Index::build(&items));
+        let ko_index = (lang == Lang::Ko).then(|| ko::Index::build(&items));
+        let mut exact_aliases_cs = ExactTable::default();
+        let mut exact_aliases_ci = ExactTable::default();
+        let mut exact_converts = ExactTable::default();
+        if matches!(lang, Lang::Ja | Lang::Ko) {
+            for (idx, item) in items.iter().enumerate() {
+                if item.alias == dict.0[item.id].0 {
+                    continue;
+                }
+                let key = norm_lang(&item.alias);
+                if item.explicit && key.is_ascii() {
+                    exact_aliases_ci.insert(key.to_ascii_lowercase(), idx);
+                } else {
+                    exact_aliases_cs.insert(key, idx);
+                }
+            }
+            for (id, (_, cfg)) in dict.0.iter().enumerate() {
+                for source in cfg.convert.iter().filter(|s| !s.is_empty()) {
+                    let key = lower_same_len(&norm_lang(source));
+                    exact_converts.insert(key, (id, source.clone()));
+                }
+            }
+        }
+        let protected_by_len = build_protected_by_len(&protected, lang);
         Ok(Self {
             options: Options::default(),
             native_terms: None,
@@ -242,7 +308,13 @@ impl Corrector {
             dict,
             items,
             protected,
+            protected_by_len,
             fold_map,
+            ja_index,
+            ko_index,
+            exact_aliases_cs,
+            exact_aliases_ci,
+            exact_converts,
         })
     }
     /// Build engines for all languages present in the dictionary. Only languages
@@ -293,6 +365,7 @@ impl Corrector {
                             en_eng.protected.push(term.clone());
                         }
                     }
+                    en_eng.protected_by_len = build_protected_by_len(&en_eng.protected, Lang::En);
                 }
                 let mut ids = HashMap::new();
                 let mut keep = Vec::new();
@@ -333,6 +406,7 @@ impl Corrector {
                             zh_eng.protected.push(term.clone());
                         }
                     }
+                    zh_eng.protected_by_len = build_protected_by_len(&zh_eng.protected, Lang::Zh);
                 }
                 zh_eng.items.sort_by_key(|i| Reverse(i.len));
             }
@@ -385,6 +459,7 @@ impl Corrector {
         if en.fold_map.is_some() {
             en.protected
                 .extend(zh.dict.0.iter().map(|(term, _)| term.clone()));
+            en.protected_by_len = build_protected_by_len(&en.protected, Lang::En);
         }
         let mut ids = HashMap::new();
         let mut keep = Vec::new();
@@ -446,50 +521,36 @@ impl Corrector {
         Ok(a.finish())
     }
     fn scan<'a>(&'a self, text: &'a str, context: &'a str, exact: bool) -> Result<Scan<'a>> {
+        if matches!(self.lang, Lang::Ja | Lang::Ko) {
+            return self.scan_ja_ko(text, context, exact);
+        }
         let mut scan = Scan::new(self, text, context);
-        if matches!(self.lang, Lang::Zh | Lang::En)
-            && ((!exact
-                && ((self.lang == Lang::Zh && self.options.word_guard)
-                    || (self.lang == Lang::En
-                        && self.options.cross_script
-                        && text.contains(pinyin::han))))
-                || self
-                    .native()
-                    .iter()
-                    .any(|(_, c)| c.convert.iter().any(|s| s.contains(pinyin::han))))
+        if (!exact
+            && ((self.lang == Lang::Zh && self.options.word_guard)
+                || (self.lang == Lang::En
+                    && self.options.cross_script
+                    && text.contains(pinyin::han))))
+            || self
+                .native()
+                .iter()
+                .any(|(_, c)| c.convert.iter().any(|s| s.contains(pinyin::han)))
         {
             scan.tokens = words::segment(text)?;
         }
+        words::convert(&mut scan)?;
         let words = if self.lang == Lang::En {
             en::words(text)
         } else {
             vec![]
         };
         let edges = en::edges(&words);
-        let ko_words = if self.lang == Lang::Ko {
-            ko::eojeols(text)
-        } else {
-            vec![]
-        };
-        let ja_tokens = if self.lang == Lang::Ja {
-            ja::tokenize(text, &scan.b)?
-        } else {
-            vec![]
-        };
-        match self.lang {
-            Lang::Zh | Lang::En => words::convert(&mut scan)?,
-            Lang::Ja => convert_ja(&mut scan),
-            Lang::Ko => convert_ko(&mut scan, &ko_words),
-        }
         let mut hits = vec![];
         for item in &self.items {
             if item.alias == self.dict.0[item.id].0 || !scan.allowed[item.id] {
                 continue;
             }
             let ignore_case = matches!(item.sound, Sound::AsciiLiteral)
-                || (matches!(self.lang, Lang::En | Lang::Ja | Lang::Ko)
-                    && item.explicit
-                    && item.alias.is_ascii());
+                || (self.lang == Lang::En && item.explicit && item.alias.is_ascii());
             for (start, &byte) in scan.b.iter().enumerate() {
                 let matches = if ignore_case {
                     text.as_bytes()[byte..]
@@ -533,20 +594,7 @@ impl Corrector {
                             || !scan.tokens[end - len].guarded(end - len, end))
                 }
                 Sound::En(_) => edges.contains(&(end - len)) && edges.contains(&end),
-                Sound::Ja(_) => {
-                    let ascii_ok = (!item.alias.starts_with(|c: char| c.is_ascii_alphanumeric())
-                        || !left.ends_with(|c: char| c.is_ascii_alphanumeric()))
-                        && (!item.alias.ends_with(|c: char| c.is_ascii_alphanumeric())
-                            || !right.starts_with(|c: char| c.is_ascii_alphanumeric()));
-                    let kana_ok = (!item.alias.starts_with(cross::katakana)
-                        || !left.ends_with(cross::katakana))
-                        && (!item.alias.ends_with(cross::katakana)
-                            || !right.starts_with(cross::katakana));
-                    ascii_ok
-                        && kana_ok
-                        && (item.explicit || ja::valid_literal_span(&ja_tokens, end - len, end))
-                }
-                Sound::Ko(_) => ko::valid_span(text, &scan.b, &ko_words, end - len, end),
+                Sound::Ja(_) | Sound::Ko(_) => false,
             } {
                 scan.add(item, end - len, end, 0.0)
             }
@@ -555,12 +603,195 @@ impl Corrector {
             match self.lang {
                 Lang::Zh => zh::fuzzy(&mut scan, &self.items)?,
                 Lang::En => en::fuzzy(&mut scan, &self.items, &words)?,
-                Lang::Ja => ja::fuzzy(&mut scan, &self.items, &ja_tokens)?,
-                Lang::Ko => ko::fuzzy(&mut scan, &self.items, &ko_words)?,
+                Lang::Ja | Lang::Ko => {}
             }
         }
         if !exact && self.lang == Lang::En && self.options.cross_script {
             cross::find(&mut scan)?
+        }
+        Ok(scan)
+    }
+
+    fn scan_ja_ko<'a>(&'a self, text: &'a str, context: &'a str, exact: bool) -> Result<Scan<'a>> {
+        let mut scan = Scan::new_raw(self, text, context);
+        let (norm_text, orig_byte_map) = match self.lang {
+            Lang::Ja => ja::normalize_with_map(text),
+            Lang::Ko => ko::normalize_with_map(text),
+            _ => unreachable!(),
+        };
+        let norm_b = boundaries(&norm_text);
+        let orig_pos = map_bytes_to_scalars(&scan.b, &orig_byte_map);
+
+        // Mark protected terms on normalized text and mirror back to scan.busy for joint auto mode.
+        let mut norm_busy = vec![false; norm_b.len().saturating_sub(1)];
+        mark_protected(&norm_text, &norm_b, &self.protected_by_len, &mut norm_busy);
+        for (i, &is_busy) in norm_busy.iter().enumerate() {
+            if is_busy {
+                let os = orig_pos[i];
+                let oe = orig_pos[i + 1];
+                if os < oe && oe <= scan.busy.len() {
+                    scan.busy[os..oe].fill(true);
+                }
+            }
+        }
+
+        let ja_tokens = if self.lang == Lang::Ja {
+            ja::tokenize(&norm_text, &norm_b)?
+        } else {
+            vec![]
+        };
+        let ko_words = if self.lang == Lang::Ko {
+            ko::eojeols(&norm_text)
+        } else {
+            vec![]
+        };
+
+        // 1. Indexed conversions on normalized text.
+        if !self.exact_converts.is_empty() {
+            let lowered = lower_same_len(&norm_text);
+            let lb = boundaries(&lowered);
+            let nchars = lb.len().saturating_sub(1);
+            for &(len, ref map) in &self.exact_converts.by_len {
+                if len > nchars {
+                    continue;
+                }
+                for i in 0..=nchars - len {
+                    let j = i + len;
+                    let slice = &lowered[lb[i]..lb[j]];
+                    let Some(entries) = map.get(slice) else {
+                        continue;
+                    };
+                    if norm_busy[i..j].contains(&true) {
+                        continue;
+                    }
+                    let valid = match self.lang {
+                        Lang::Ja => {
+                            let os = orig_pos[i];
+                            let oe = orig_pos[j];
+                            ja::grapheme_safe(text, scan.b[os], scan.b[oe])
+                                && ja::valid_exact_span(&norm_text, &norm_b, &ja_tokens, i, j)?
+                        }
+                        Lang::Ko => ko::valid_literal_span(&norm_text, &norm_b, i, j),
+                        _ => false,
+                    };
+                    if !valid {
+                        continue;
+                    }
+                    let os = orig_pos[i];
+                    let oe = orig_pos[j];
+                    for &(id, ref source) in entries {
+                        if !scan.allowed[id] {
+                            continue;
+                        }
+                        let (term, cfg) = &self.dict.0[id];
+                        scan.conversions.push(Change {
+                            start: os,
+                            end: oe,
+                            original: text[scan.b[os]..scan.b[oe]].into(),
+                            replacement: term.clone(),
+                            alias: source.clone(),
+                            score: -cfg.weight - scan.bonus(cfg, os, oe),
+                        });
+                    }
+                }
+            }
+        }
+
+        // 2. Indexed literal aliases on normalized text (O(text_len * distinct_lengths)).
+        let mut hits: Vec<(usize, Reverse<usize>, &Item)> = Vec::new();
+        let nchars = norm_b.len().saturating_sub(1);
+        for &(len, ref map) in &self.exact_aliases_cs.by_len {
+            if len > nchars {
+                continue;
+            }
+            for i in 0..=nchars - len {
+                let j = i + len;
+                let slice = &norm_text[norm_b[i]..norm_b[j]];
+                if let Some(idxs) = map.get(slice) {
+                    for &idx in idxs {
+                        let item = &self.items[idx];
+                        if scan.allowed[item.id] {
+                            hits.push((j, Reverse(len), item));
+                        }
+                    }
+                }
+            }
+        }
+        if !self.exact_aliases_ci.is_empty() {
+            let lowered = lower_same_len(&norm_text);
+            let lb = boundaries(&lowered);
+            for &(len, ref map) in &self.exact_aliases_ci.by_len {
+                if len > nchars {
+                    continue;
+                }
+                for i in 0..=nchars - len {
+                    let j = i + len;
+                    let slice = &lowered[lb[i]..lb[j]];
+                    if let Some(idxs) = map.get(slice) {
+                        for &idx in idxs {
+                            let item = &self.items[idx];
+                            if scan.allowed[item.id] {
+                                hits.push((j, Reverse(len), item));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        hits.sort_by_key(|&(end, len, _)| (end, len));
+        for (end, Reverse(len), item) in hits {
+            let start = end - len;
+            if norm_busy[start..end].contains(&true) {
+                continue;
+            }
+            let valid = match self.lang {
+                Lang::Ja => {
+                    let os = orig_pos[start];
+                    let oe = orig_pos[end];
+                    ja::grapheme_safe(text, scan.b[os], scan.b[oe])
+                        && ja::valid_exact_span(&norm_text, &norm_b, &ja_tokens, start, end)?
+                }
+                Lang::Ko => ko::valid_literal_span(&norm_text, &norm_b, start, end),
+                _ => false,
+            };
+            if valid {
+                scan.add(item, orig_pos[start], orig_pos[end], 0.0);
+            }
+        }
+
+        // 3. Indexed phonetic fuzzy matching on normalized text.
+        if !exact {
+            match self.lang {
+                Lang::Ja => {
+                    if let Some(index) = &self.ja_index {
+                        ja::fuzzy(
+                            &mut scan,
+                            &norm_text,
+                            &norm_b,
+                            &self.items,
+                            index,
+                            &ja_tokens,
+                            &norm_busy,
+                            &orig_pos,
+                        )?;
+                    }
+                }
+                Lang::Ko => {
+                    if let Some(index) = &self.ko_index {
+                        ko::fuzzy(
+                            &mut scan,
+                            &norm_text,
+                            &norm_b,
+                            &norm_busy,
+                            &orig_pos,
+                            &self.items,
+                            index,
+                            &ko_words,
+                        )?;
+                    }
+                }
+                _ => {}
+            }
         }
         Ok(scan)
     }
@@ -582,31 +813,37 @@ struct Scan<'a> {
     changes: Vec<Change>,
 }
 impl<'a> Scan<'a> {
-    fn new(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
-        let lower = context.to_lowercase();
-        let folded = engine.fold_map.map(|m| words::fold(&lower, m));
+    fn new_raw(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
+        let norm_ctx;
+        let ctx_for_allowed = match engine.lang {
+            Lang::Ja => {
+                norm_ctx = ja::normalize(context).to_lowercase();
+                norm_ctx.as_str()
+            }
+            Lang::Ko => {
+                norm_ctx = ko::normalize(context).to_lowercase();
+                norm_ctx.as_str()
+            }
+            Lang::Zh | Lang::En => {
+                norm_ctx = context.to_lowercase();
+                norm_ctx.as_str()
+            }
+        };
+        let folded = engine.fold_map.map(|m| words::fold(ctx_for_allowed, m));
         let allowed = engine
             .dict
             .0
             .iter()
             .map(|(_, c)| {
                 c.allowed(if c.convert.is_empty() {
-                    &lower
+                    ctx_for_allowed
                 } else {
-                    folded.as_deref().unwrap_or(&lower)
+                    folded.as_deref().unwrap_or(ctx_for_allowed)
                 })
             })
             .collect();
         let b = boundaries(text);
-        let mut busy = vec![false; b.len() - 1];
-        for term in engine.protected.iter().filter(|s| !s.is_empty()) {
-            let len = term.chars().count();
-            for (i, &byte) in b.iter().enumerate() {
-                if text[byte..].starts_with(term) {
-                    busy[i..i + len].fill(true)
-                }
-            }
-        }
+        let busy = vec![false; b.len().saturating_sub(1)];
         Self {
             engine,
             text,
@@ -621,6 +858,11 @@ impl<'a> Scan<'a> {
             best: HashMap::new(),
             changes: vec![],
         }
+    }
+    fn new(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
+        let mut scan = Self::new_raw(engine, text, context);
+        mark_protected(text, &scan.b, &engine.protected_by_len, &mut scan.busy);
+        scan
     }
     fn bonus(&self, c: &Config, start: usize, end: usize) -> f64 {
         if c.keywords.is_empty() {
@@ -641,24 +883,53 @@ impl<'a> Scan<'a> {
         {
             lower = words::fold(&window.to_lowercase(), map);
             &lower
-        } else if matches!(self.engine.lang, Lang::En | Lang::Ja | Lang::Ko) {
+        } else if self.engine.lang == Lang::Ja {
+            lower = ja::normalize(window).to_lowercase();
+            &lower
+        } else if self.engine.lang == Lang::Ko {
+            lower = ko::normalize(window).to_lowercase();
+            &lower
+        } else if self.engine.lang == Lang::En {
             lower = window.to_lowercase();
             &lower
         } else {
             window
         };
-        c.keywords
-            .iter()
-            .filter_map(|k| {
-                let pos = left + window[..window.find(k)?].chars().count();
-                Some(if pos < start {
-                    (start - pos) as isize - k.chars().count() as isize
-                } else {
-                    pos.saturating_sub(end) as isize
+        // Item 12: Use nearest keyword occurrence for `convert` entries and all
+        // Japanese/Korean entries; keep first-occurrence behavior for non-convert
+        // Chinese/English entries to match Python.
+        let use_nearest = !c.convert.is_empty() || matches!(self.engine.lang, Lang::Ja | Lang::Ko);
+        let dist = if use_nearest {
+            c.keywords
+                .iter()
+                .flat_map(|k| {
+                    let k_len = k.chars().count();
+                    window.match_indices(k).map(move |(byte_pos, _)| {
+                        let pos = left + window[..byte_pos].chars().count();
+                        if pos + k_len <= start {
+                            (start - (pos + k_len)) as isize
+                        } else if pos >= end {
+                            (pos - end) as isize
+                        } else {
+                            0isize
+                        }
+                    })
                 })
-            })
-            .min()
-            .map_or(0.0, |d| 0.8 * (1.0 - d as f64 / w as f64 * 0.6))
+                .min()
+        } else {
+            c.keywords
+                .iter()
+                .filter_map(|k| {
+                    let pos = left + window[..window.find(k)?].chars().count();
+                    Some(if pos < start {
+                        (start - pos) as isize - k.chars().count() as isize
+                    } else {
+                        pos.saturating_sub(end) as isize
+                    })
+                })
+                .min()
+        };
+        dist.map_or(0.0, |d| 0.8 * (1.0 - d as f64 / w as f64 * 0.6))
     }
     fn add(&mut self, item: &Item, start: usize, end: usize, error: f64) {
         if !self.allowed[item.id] || self.busy[start..end].contains(&true) {
@@ -796,97 +1067,68 @@ impl Dictionary {
     }
 }
 
+fn build_protected_by_len(
+    protected: &[String],
+    lang: Lang,
+) -> Vec<(usize, std::collections::HashSet<String>)> {
+    let mut by_len: Vec<(usize, std::collections::HashSet<String>)> = Vec::new();
+    for term in protected.iter().filter(|s| !s.is_empty()) {
+        let key = match lang {
+            Lang::Ja => ja::normalize(term),
+            Lang::Ko => ko::normalize(term),
+            Lang::Zh | Lang::En => term.clone(),
+        };
+        let len = key.chars().count();
+        if len == 0 {
+            continue;
+        }
+        if let Some((_, set)) = by_len.iter_mut().find(|(l, _)| *l == len) {
+            set.insert(key);
+        } else {
+            let mut set = std::collections::HashSet::new();
+            set.insert(key);
+            by_len.push((len, set));
+        }
+    }
+    by_len
+}
+
+fn mark_protected(
+    text: &str,
+    b: &[usize],
+    by_len: &[(usize, std::collections::HashSet<String>)],
+    busy: &mut [bool],
+) {
+    let n = b.len().saturating_sub(1);
+    for &(len, ref set) in by_len {
+        if len > n {
+            continue;
+        }
+        for i in 0..=n - len {
+            if set.contains(&text[b[i]..b[i + len]]) {
+                busy[i..i + len].fill(true);
+            }
+        }
+    }
+}
+
+fn map_bytes_to_scalars(orig_b: &[usize], orig_byte_map: &[usize]) -> Vec<usize> {
+    let mut out = Vec::with_capacity(orig_byte_map.len());
+    let mut cursor = 0usize;
+    for &byte in orig_byte_map {
+        while cursor + 1 < orig_b.len() && orig_b[cursor] < byte {
+            cursor += 1;
+        }
+        out.push(cursor);
+    }
+    out
+}
+
 fn lower_same_len(s: &str) -> String {
     let lower = s.to_lowercase();
     if lower.chars().count() == s.chars().count() {
         lower
     } else {
         s.to_ascii_lowercase()
-    }
-}
-
-fn convert_ja(scan: &mut Scan) {
-    let engine = scan.engine;
-    if !engine.native().iter().any(|(_, c)| !c.convert.is_empty()) {
-        return;
-    }
-    let lowered = lower_same_len(scan.text);
-    let b = boundaries(&lowered);
-    let chars: Vec<char> = lowered.chars().collect();
-    for (id, (term, cfg)) in engine.native().iter().enumerate() {
-        if !scan.allowed[id] {
-            continue;
-        }
-        for source in cfg.convert.iter().filter(|s| !s.is_empty()) {
-            let key = lower_same_len(source);
-            let len = key.chars().count();
-            for (i, &offset) in b.iter().enumerate() {
-                if !lowered[offset..].starts_with(&key) {
-                    continue;
-                }
-                let j = i + len;
-                if scan.busy[i..j].contains(&true) {
-                    continue;
-                }
-                let ascii_ok = (!chars[i].is_ascii_alphanumeric()
-                    || i == 0
-                    || !chars[i - 1].is_ascii_alphanumeric())
-                    && (!chars[j - 1].is_ascii_alphanumeric()
-                        || !chars.get(j).is_some_and(char::is_ascii_alphanumeric));
-                let kana_ok =
-                    (!cross::katakana(chars[i]) || i == 0 || !cross::katakana(chars[i - 1]))
-                        && (!cross::katakana(chars[j - 1])
-                            || !chars.get(j).is_some_and(|&c| cross::katakana(c)));
-                if !ascii_ok || !kana_ok {
-                    continue;
-                }
-                scan.conversions.push(Change {
-                    start: i,
-                    end: j,
-                    original: scan.text[scan.b[i]..scan.b[j]].into(),
-                    replacement: term.clone(),
-                    alias: source.clone(),
-                    score: -cfg.weight - scan.bonus(cfg, i, j),
-                });
-            }
-        }
-    }
-}
-
-fn convert_ko(scan: &mut Scan, ko_words: &[ko::Eojeol]) {
-    let engine = scan.engine;
-    if !engine.native().iter().any(|(_, c)| !c.convert.is_empty()) {
-        return;
-    }
-    let lowered = lower_same_len(scan.text);
-    let b = boundaries(&lowered);
-    for (id, (term, cfg)) in engine.native().iter().enumerate() {
-        if !scan.allowed[id] {
-            continue;
-        }
-        for source in cfg.convert.iter().filter(|s| !s.is_empty()) {
-            let key = lower_same_len(source);
-            let len = key.chars().count();
-            for (i, &offset) in b.iter().enumerate() {
-                if !lowered[offset..].starts_with(&key) {
-                    continue;
-                }
-                let j = i + len;
-                if scan.busy[i..j].contains(&true) {
-                    continue;
-                }
-                if !ko::valid_span(scan.text, &scan.b, ko_words, i, j) {
-                    continue;
-                }
-                scan.conversions.push(Change {
-                    start: i,
-                    end: j,
-                    original: scan.text[scan.b[i]..scan.b[j]].into(),
-                    replacement: term.clone(),
-                    alias: source.clone(),
-                    score: -cfg.weight - scan.bonus(cfg, i, j),
-                });
-            }
-        }
     }
 }

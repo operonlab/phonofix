@@ -168,6 +168,9 @@ fn licenses() {
         "NO WARRANTY",
         "Carnegie Mellon",
         "Apache License",
+        "Copyright (c) 2019 by the project authors.",
+        "UNICODE LICENSE V3",
+        "WHATWG",
     ] {
         assert!(s.contains(name), "{name}");
     }
@@ -185,7 +188,16 @@ fn packaged_notices_match_sources() {
     let printed = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
     assert!(printed.contains(&notices.replace("\r\n", "\n")));
     assert!(printed.contains(&include_str!("../../../LICENSE").replace("\r\n", "\n")));
-    for name in ["cmudict", "g2p_en", "ipadic", "jieba", "opencc", "pypinyin"] {
+    for name in [
+        "cmudict",
+        "g2p_en",
+        "ipadic",
+        "jieba",
+        "lindera",
+        "opencc",
+        "pypinyin",
+        "rust-deps",
+    ] {
         let body = std::fs::read_to_string(format!("../phonofix/data/{name}.LICENSE")).unwrap();
         assert_eq!(
             body,

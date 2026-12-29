@@ -23,6 +23,7 @@ struct Stats {
     total: usize,
     heard_right: usize,
     fixed_right: usize,
+    dirty: usize,
     broken: usize,
 }
 
@@ -39,15 +40,25 @@ fn parse_lang(s: &str) -> Result<Lang, String> {
 fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut positional = Vec::new();
     let mut no_reading = false;
-    for arg in env::args().skip(1) {
+    let mut after: Option<String> = None;
+    let mut args = env::args().skip(1);
+    while let Some(arg) = args.next() {
         if arg == "--no-reading" {
             no_reading = true;
+        } else if arg == "--after" {
+            let Some(val) = args.next() else {
+                eprintln!("--after requires a string argument");
+                return Ok(ExitCode::FAILURE);
+            };
+            after = Some(val);
+        } else if let Some(val) = arg.strip_prefix("--after=") {
+            after = Some(val.to_owned());
         } else {
             positional.push(arg);
         }
     }
     if positional.len() < 2 || positional.len() > 3 {
-        eprintln!("usage: asr_eval FILE.json LANG [NEGATIVES.txt] [--no-reading]");
+        eprintln!("usage: asr_eval FILE.json LANG [NEGATIVES.txt] [--no-reading] [--after STR]");
         return Ok(ExitCode::FAILURE);
     }
     let data_path = &positional[0];
@@ -78,19 +89,20 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
     let mut groups: BTreeMap<String, Stats> = BTreeMap::new();
     let mut overall = Stats::default();
     let mut missed = Vec::new();
+    let mut dirty_list = Vec::new();
     let mut broken_list = Vec::new();
 
     for pair in &section.pairs {
         let r = corrector.correct_with_changes(&pair.text, false)?;
-        let g = groups.entry(pair.asr.clone()).or_default();
-        g.total += 1;
-        overall.total += 1;
         if env::var_os("VERBOSE").is_some() {
             println!(
                 "  [{}] {} | {} => {}",
                 pair.asr, pair.term, pair.text, r.text
             );
         }
+        let g = groups.entry(pair.asr.clone()).or_default();
+        g.total += 1;
+        overall.total += 1;
         if pair.heard_right {
             g.heard_right += 1;
             overall.heard_right += 1;
@@ -102,23 +114,41 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
                 overall.broken += 1;
                 broken_list.push((pair, r));
             }
+        } else if r.changes.is_empty() {
+            missed.push((pair, r));
         } else {
-            let ok = r.text.contains(&pair.term)
-                && !r.changes.is_empty()
-                && r.changes.iter().all(|c| c.replacement == pair.term);
-            if ok {
+            // Strict clean-fix check: single replacement matching pair.term,
+            // and if `--after` is set, the replaced term must be immediately
+            // followed by that exact suffix in the output.
+            let single_right = r.changes.len() == 1 && r.changes[0].replacement == pair.term;
+            let after_ok = if let Some(ref suf) = after {
+                if single_right {
+                    let ch = &r.changes[0];
+                    // After replacing [ch.start..ch.end], the suffix right after replacement
+                    // in `r.text` equals `&pair.text[ch.end..]`.
+                    pair.text[ch.end..].starts_with(suf)
+                } else {
+                    false
+                }
+            } else {
+                r.text.contains(&pair.term)
+            };
+            if single_right && after_ok {
                 g.fixed_right += 1;
                 overall.fixed_right += 1;
             } else {
-                missed.push((pair, r));
+                g.dirty += 1;
+                overall.dirty += 1;
+                dirty_list.push((pair, r));
             }
         }
     }
     let eval_elapsed = eval_start.elapsed();
 
     println!(
-        "=== asr_eval lang={lang_str} reading={} build={build_elapsed:.3?} eval={eval_elapsed:.3?} ===",
-        if no_reading { "off" } else { "on" }
+        "=== asr_eval lang={lang_str} reading={} after={:?} build={build_elapsed:.3?} eval={eval_elapsed:.3?} ===",
+        if no_reading { "off" } else { "on" },
+        after.as_deref().unwrap_or("")
     );
     for (asr, st) in &groups {
         let pct = if st.total > 0 {
@@ -127,8 +157,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             0.0
         };
         println!(
-            "  [{asr}] 聽對 {}/{} | 修後對 {}/{} ({pct:.1}%) | 弄壞 {}",
-            st.heard_right, st.total, st.fixed_right, st.total, st.broken
+            "  [{asr}] 聽對 {}/{} | 修後對 {}/{} ({pct:.1}%) | 沒修乾淨 {} | 弄壞 {}",
+            st.heard_right, st.total, st.fixed_right, st.total, st.dirty, st.broken
         );
     }
     let all_pct = if overall.total > 0 {
@@ -137,8 +167,13 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         0.0
     };
     println!(
-        "  [ALL] 聽對 {}/{} | 修後對 {}/{} ({all_pct:.1}%) | 弄壞 {}",
-        overall.heard_right, overall.total, overall.fixed_right, overall.total, overall.broken
+        "  [ALL] 聽對 {}/{} | 修後對 {}/{} ({all_pct:.1}%) | 沒修乾淨 {} | 弄壞 {}",
+        overall.heard_right,
+        overall.total,
+        overall.fixed_right,
+        overall.total,
+        overall.dirty,
+        overall.broken
     );
 
     if !broken_list.is_empty() {
@@ -156,8 +191,8 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
         }
     }
 
-    println!("\n--- 沒修到清單 ({}) ---", missed.len());
-    for (pair, r) in &missed {
+    println!("\n--- 換了但沒修乾淨清單 ({}) ---", dirty_list.len());
+    for (pair, r) in &dirty_list {
         let ch: Vec<_> = r
             .changes
             .iter()
@@ -167,6 +202,11 @@ fn main() -> Result<ExitCode, Box<dyn std::error::Error>> {
             "  [{}] {} | {} => {} | {:?}",
             pair.asr, pair.term, pair.text, r.text, ch
         );
+    }
+
+    println!("\n--- 沒修到清單 ({}) ---", missed.len());
+    for (pair, _r) in &missed {
+        println!("  [{}] {} | {}", pair.asr, pair.term, pair.text);
     }
 
     if let Some(path) = neg_path {

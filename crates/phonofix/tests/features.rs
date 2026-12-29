@@ -739,3 +739,351 @@ fn auto_four_languages_joint() {
         "去台北車站、Haiku、髙島屋で買う、오징어게임을 보다"
     );
 }
+
+// --- Regression tests for review items 2–12 (each fails if its fix is removed) ---
+
+#[cfg(feature = "ja")]
+#[test]
+fn review_item2_ja_convert_and_alias_token_boundaries() {
+    let conv = Corrector::new(Lang::Ja, json!({"東京大学": {"convert": ["東大"]}})).unwrap();
+    for exact in [true, false] {
+        assert_eq!(
+            conv.correct_with_changes("東大", exact).unwrap().text,
+            "東京大学"
+        );
+        assert_eq!(
+            conv.correct_with_changes("東大生", exact).unwrap().text,
+            "東京大学生"
+        );
+        assert_eq!(
+            conv.correct_with_changes("東大阪市", exact).unwrap().text,
+            "東大阪市"
+        );
+        assert_eq!(
+            conv.correct_with_changes("関東大会", exact).unwrap().text,
+            "関東大会"
+        );
+    }
+    let alias = Corrector::new(Lang::Ja, json!({"東京大学": ["東大"]})).unwrap();
+    assert_eq!(
+        alias
+            .correct_exact("東大と東大生と東大阪市と関東大会")
+            .unwrap(),
+        "東京大学と東京大学生と東大阪市と関東大会"
+    );
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn review_item3_ja_mid_window_particle_cannot_be_deleted() {
+    let station = Corrector::new(Lang::Ja, json!(["東京駅"])).unwrap();
+    assert_eq!(
+        station.correct("東京に駅がある。").unwrap(),
+        "東京に駅がある。"
+    );
+    assert_eq!(
+        station.correct("東京の駅で会う。").unwrap(),
+        "東京の駅で会う。"
+    );
+    assert_eq!(
+        station.correct("東京には駅がある。").unwrap(),
+        "東京には駅がある。"
+    );
+
+    let names = Corrector::new(
+        Lang::Ja,
+        json!({
+            "星野源": {"reading": ["ほしのげん"]},
+            "庵野秀明": {"reading": ["あんのひであき"]}
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        names.correct("昨日、星の源について話しました。").unwrap(),
+        "昨日、星野源について話しました。"
+    );
+    assert_eq!(
+        names
+            .correct("昨日、案の日でやきについて話しました。")
+            .unwrap(),
+        "昨日、庵野秀明について話しました。"
+    );
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn review_item4_ja_unicode_normalization_and_protect() {
+    let c = Corrector::new(Lang::Ja, json!({"任天堂": {"reading": ["にんてんどう"]}})).unwrap();
+    for input in [
+        "ニンテンドウ",
+        "ニンテント\u{3099}ウ",
+        "ニンテント\u{3099}ー",
+        "ﾆﾝﾃﾝﾄﾞｳ",
+    ] {
+        let r = c.correct_with_changes(input, false).unwrap();
+        assert_eq!(r.text, "任天堂", "{input:?}");
+        assert_eq!(r.changes.len(), 1);
+        assert_eq!(r.changes[0].start, 0);
+        assert_eq!(r.changes[0].end, input.len());
+    }
+    let dict =
+        phonofix::Dictionary::parse(json!({"任天堂": {"reading": ["にんてんどう"]}})).unwrap();
+    let p = Corrector::from_dict(Lang::Ja, dict, &["ニンテント\u{3099}ウ".into()]).unwrap();
+    assert_eq!(p.correct("ニンテンドウ").unwrap(), "ニンテンドウ");
+    assert_eq!(
+        p.correct("ニンテント\u{3099}ウ").unwrap(),
+        "ニンテント\u{3099}ウ"
+    );
+    assert_eq!(p.correct("ﾆﾝﾃﾝﾄﾞｳ").unwrap(), "ﾆﾝﾃﾝﾄﾞｳ");
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn review_item5_ja_span_selection_and_tail_kana_before_particle() {
+    let c = Corrector::new(Lang::Ja, json!({"宮崎駿": {"reading": ["みやざきはやお"]}})).unwrap();
+    assert_eq!(
+        c.correct("宮崎はやおの映画を見た。").unwrap(),
+        "宮崎駿の映画を見た。"
+    );
+    assert_eq!(
+        c.correct("昨日、宮崎はやをについて話しました。").unwrap(),
+        "昨日、宮崎駿について話しました。"
+    );
+    assert_eq!(c.correct("宮崎はやお店").unwrap(), "宮崎はやお店");
+
+    let c = Corrector::new(
+        Lang::Ja,
+        json!({"藤井聡平": {"reading": ["ふじいそうへい"]}, "東京駅": []}),
+    )
+    .unwrap();
+    assert_eq!(
+        c.correct("昨日、富士井装へについて話した。").unwrap(),
+        "昨日、藤井聡平について話した。"
+    );
+    for text in [
+        "東京へは行かない。",
+        "東京への道",
+        "東京へ行く",
+        "東京に来た。",
+        "東京へ行きました",
+    ] {
+        assert_eq!(c.correct(text).unwrap(), text);
+    }
+}
+
+#[test]
+fn review_item8_ko_complex_coda_lg_and_others() {
+    let c = Corrector::new(Lang::Ko, json!(["읽고", "읽기", "닭고기"])).unwrap();
+    assert_eq!(c.correct("일꼬").unwrap(), "읽고");
+    assert_eq!(c.correct("익꼬").unwrap(), "읽고");
+    assert_eq!(c.correct("일끼").unwrap(), "읽기");
+    assert_eq!(c.correct("익끼").unwrap(), "읽기");
+    assert_eq!(c.correct("닥꼬기").unwrap(), "닭고기");
+
+    let others = Corrector::new(
+        Lang::Ko,
+        json!(["밟다", "훑이다", "싫다", "많아", "값이", "없는"]),
+    )
+    .unwrap();
+    assert_eq!(others.correct("밥따").unwrap(), "밟다");
+    assert_eq!(others.correct("훌치다").unwrap(), "훑이다");
+    assert_eq!(others.correct("실타").unwrap(), "싫다");
+    assert_eq!(others.correct("마나").unwrap(), "많아");
+    assert_eq!(others.correct("갑씨").unwrap(), "값이");
+    assert_eq!(others.correct("엄는").unwrap(), "없는");
+}
+
+#[test]
+fn review_item9_ko_literal_alias_and_convert_with_punctuation() {
+    let c = Corrector::new(
+        Lang::Ko,
+        json!({"케이뱅크": {"aliases": ["K-Bank"], "convert": ["K.Bank"]}}),
+    )
+    .unwrap();
+    for exact in [false, true] {
+        assert_eq!(
+            c.correct_with_changes("K-Bank, K.Bank. K-Bank는 K.Bank는 xK-Bank K-Banks", exact)
+                .unwrap()
+                .text,
+            "케이뱅크, 케이뱅크. 케이뱅크는 케이뱅크는 xK-Bank K-Banks"
+        );
+    }
+}
+
+#[test]
+fn review_item10_ko_nfd_and_compat_jamo_equivalence() {
+    let c = Corrector::new(Lang::Ko, json!(["이정재"])).unwrap();
+    let nfd = "\u{110B}\u{1175}\u{110C}\u{1165}\u{11BC}\u{110C}\u{1166}";
+    let compat = "ㅇㅣㅈㅓㅇㅈㅔ";
+    for input in ["이정제", nfd, compat] {
+        let r = c.correct_with_changes(input, false).unwrap();
+        assert_eq!(r.text, "이정재", "{input:?}");
+        assert_eq!(r.changes.len(), 1);
+        assert_eq!(r.changes[0].start, 0);
+        assert_eq!(r.changes[0].end, input.len());
+    }
+    let dict = phonofix::Dictionary::parse(json!(["이정재"])).unwrap();
+    let p = Corrector::from_dict(Lang::Ko, dict, &[nfd.into()]).unwrap();
+    assert_eq!(p.correct("이정제").unwrap(), "이정제");
+    assert_eq!(p.correct(compat).unwrap(), compat);
+}
+
+#[test]
+fn review_item11_ko_short_spacing_acronyms_and_digits() {
+    let c = Corrector::new(
+        Lang::Ko,
+        json!(["이정재", "엔씨", "십이", "엔씨소프트", "오징어게임"]),
+    )
+    .unwrap();
+    assert_eq!(c.correct("이 정재").unwrap(), "이정재");
+    assert_eq!(c.correct("이 정제").unwrap(), "이 정제");
+    assert_eq!(c.correct("NC").unwrap(), "엔씨");
+    assert_eq!(c.correct("NB").unwrap(), "NB");
+    assert_eq!(c.correct("12").unwrap(), "12");
+    assert_eq!(c.correct("NC소프트").unwrap(), "엔씨소프트");
+    assert_eq!(c.correct("오징어 게임").unwrap(), "오징어게임");
+}
+
+#[test]
+fn review_item12_nearest_keyword_for_convert_and_jako() {
+    let c = Corrector::new(
+        Lang::Ko,
+        json!({
+            "서울대": {"convert": ["SNU"], "keywords": ["서울"]},
+            "신라대": {"convert": ["SNU"], "keywords": ["신라"]}
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        c.correct("서울 여행을 다녀왔는데 신라 서울 SNU").unwrap(),
+        "서울 여행을 다녀왔는데 신라 서울 서울대"
+    );
+    let ko_fuzzy = Corrector::new(
+        Lang::Ko,
+        json!({
+            "서울대": {"aliases": ["에스엔유"], "keywords": ["서울"]},
+            "신라대": {"aliases": ["에스엔유"], "keywords": ["신라"]}
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        ko_fuzzy
+            .correct_exact("서울 여행 신라 서울 에스엔유")
+            .unwrap(),
+        "서울 여행 신라 서울 서울대"
+    );
+}
+
+// --- Regression tests for common-word prefix/suffix residual guards (Rules 1-5) ---
+
+#[cfg(feature = "ja")]
+#[test]
+fn ja_residual_guard_prevents_common_word_dilution_and_preserves_homophones() {
+    let place = Corrector::new(
+        Lang::Ja,
+        json!([
+            "東京駅",
+            "大阪駅",
+            "日本銀行",
+            "学校法人",
+            "会社法",
+            "先生方"
+        ]),
+    )
+    .unwrap();
+    // Rules 1, 2, 4, 5 + owner additions (東京へ行く): none of these may be miscorrected.
+    for s in [
+        "日本企業は全ての大陸にある。",
+        "東京行きに乗る。",
+        "大阪行きが欠航した。",
+        "東京港に着いた。",
+        "会社名を入力する。",
+        "日本の気候は温和だ。",
+        "日本の銀行は大きい。",
+        "学校を一から見直す。",
+        "高校法人を設立する。",
+        "先生が何と言ったか。",
+        "日本人観光客が多い。",
+        "東京へ行く。",
+    ] {
+        assert_eq!(place.correct(s).unwrap(), s, "{s}");
+    }
+
+    // Exact homophone residuals must still be preserved (Rule 1).
+    let homophones = Corrector::new(
+        Lang::Ja,
+        json!({
+            "坂本龍一": {"reading": ["さかもとりゅういち"]},
+            "清澄白河": {"reading": ["きよすみしらかわ"]},
+            "文藝春秋": {"reading": ["ぶんげいしゅんじゅう"]},
+            "井上": {"reading": ["いのうえ"]}
+        }),
+    )
+    .unwrap();
+    assert_eq!(
+        homophones.correct("坂本隆一の音楽").unwrap(),
+        "坂本龍一の音楽"
+    );
+    assert_eq!(
+        homophones.correct("清澄白川で降りる").unwrap(),
+        "清澄白河で降りる"
+    );
+    assert_eq!(
+        homophones.correct("文芸春秋を読む").unwrap(),
+        "文藝春秋を読む"
+    );
+    // Owner addition: へ before について/が/を... is treated as trailing name sound
+    // without leaving a stray へ behind, while へ before は/verb stays a particle.
+    assert_eq!(
+        homophones.correct("昨日、いのうへについて話した").unwrap(),
+        "昨日、井上について話した"
+    );
+    assert_eq!(
+        homophones.correct("昨日、いのうへは行った").unwrap(),
+        "昨日、いのうへは行った"
+    );
+}
+
+#[test]
+fn ko_residual_guard_prevents_particle_and_prefix_dilution() {
+    let place =
+        Corrector::new(Lang::Ko, json!(["일본어", "한국인", "한국은행", "서울역"])).unwrap();
+    // Rules 1, 3, 5: trailing particle with shared prefix, suffix dilution, and
+    // distinct 1-2 syllable residuals stay untouched.
+    for s in [
+        "너는 일본에 산다.",
+        "일본은 여름에 덥다.",
+        "도쿄는 일본의 수도다.",
+        "한국은 이웃이에요.",
+        "한국에 가고 싶어요.",
+        "한국어 잘하시네요!",
+        "한국어는 재미있어요.",
+        "톰은 일본인입니다.",
+        "일부러 그랬구나!",
+        "전국은행에 갔다.",
+        "한국은행원입니다.",
+    ] {
+        assert_eq!(place.correct(s).unwrap(), s, "{s}");
+    }
+
+    // Genuine phonetic mishearings with shared prefixes/suffixes still fix cleanly.
+    let valid = Corrector::new(
+        Lang::Ko,
+        json!(["세종대왕", "이재용", "엔씨소프트", "카카오뱅크", "강남역"]),
+    )
+    .unwrap();
+    assert_eq!(valid.correct("세종태왕").unwrap(), "세종대왕");
+    assert_eq!(valid.correct("이제용").unwrap(), "이재용");
+    assert_eq!(valid.correct("엔시소프트").unwrap(), "엔씨소프트");
+    assert_eq!(valid.correct("카카오븐크").unwrap(), "카카오뱅크");
+    assert_eq!(valid.correct("강남력").unwrap(), "강남역");
+}
+
+#[cfg(feature = "ja")]
+#[test]
+fn ja_names_do_not_cross_an_object_particle() {
+    let c = Corrector::new(Lang::Ja, json!(["京都駅", "高校野球"])).unwrap();
+    for text in ["彼のことを気にする。", "辞職することを要求した。"] {
+        assert_eq!(c.correct(text).unwrap(), text);
+    }
+}

@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::HashMap;
 
 const HANGUL_BASE: u32 = 0xAC00;
 const HANGUL_END: u32 = 0xD7A3;
@@ -81,14 +82,13 @@ const JONG_T: u8 = 25;
 const JONG_P: u8 = 26;
 const JONG_H: u8 = 27;
 
-// Common Korean nominal particles (조사) and copula endings with batchim constraints.
 #[derive(Clone, Copy)]
 enum Batchim {
     Any,
-    Coda,      // requires preceding syllable to have a coda (받침)
-    NoCoda,    // requires preceding syllable to have no coda
-    NoCodaOrR, // 로-series: no coda or ㄹ coda
-    CodaNotR,  // 으로-series: coda other than ㄹ
+    Coda,
+    NoCoda,
+    NoCodaOrR,
+    CodaNotR,
 }
 
 const PARTICLES: &[(&str, Batchim)] = &[
@@ -196,6 +196,207 @@ pub(crate) fn is_hangul(c: char) -> bool {
 fn is_hangul_syllable(c: char) -> bool {
     let code = c as u32;
     (HANGUL_BASE..=HANGUL_END).contains(&code)
+}
+
+fn compose_syllable(cho: u8, jung: u8, jong: u8) -> Option<char> {
+    if cho < 19 && jung < 21 && jong < 28 {
+        char::from_u32(HANGUL_BASE + ((cho as u32) * 21 + (jung as u32)) * 28 + (jong as u32))
+    } else {
+        None
+    }
+}
+
+fn nfd_cho(c: char) -> Option<u8> {
+    let u = c as u32;
+    (0x1100..=0x1112).contains(&u).then_some((u - 0x1100) as u8)
+}
+
+fn nfd_jung(c: char) -> Option<u8> {
+    let u = c as u32;
+    (0x1161..=0x1175).contains(&u).then_some((u - 0x1161) as u8)
+}
+
+fn nfd_jong(c: char) -> Option<u8> {
+    let u = c as u32;
+    (0x11A8..=0x11C2)
+        .contains(&u)
+        .then_some((u - 0x11A8 + 1) as u8)
+}
+
+fn compat_cho(c: char) -> Option<u8> {
+    Some(match c {
+        'ㄱ' => CHO_G,
+        'ㄲ' => CHO_GG,
+        'ㄴ' => CHO_N,
+        'ㄷ' => CHO_D,
+        'ㄸ' => CHO_DD,
+        'ㄹ' => CHO_R,
+        'ㅁ' => CHO_M,
+        'ㅂ' => CHO_B,
+        'ㅃ' => CHO_BB,
+        'ㅅ' => CHO_S,
+        'ㅆ' => CHO_SS,
+        'ㅇ' => CHO_IEUNG,
+        'ㅈ' => CHO_J,
+        'ㅉ' => CHO_JJ,
+        'ㅊ' => CHO_CH,
+        'ㅋ' => CHO_K,
+        'ㅌ' => CHO_T,
+        'ㅍ' => CHO_P,
+        'ㅎ' => CHO_H,
+        _ => return None,
+    })
+}
+
+fn compat_jung(c: char) -> Option<u8> {
+    let u = c as u32;
+    (0x314F..=0x3163).contains(&u).then_some((u - 0x314F) as u8)
+}
+
+fn compat_jong(c: char) -> Option<u8> {
+    Some(match c {
+        'ㄱ' => JONG_G,
+        'ㄲ' => JONG_GG,
+        'ㄳ' => JONG_GS,
+        'ㄴ' => JONG_N,
+        'ㄵ' => JONG_NJ,
+        'ㄶ' => JONG_NH,
+        'ㄷ' => JONG_D,
+        'ㄹ' => JONG_R,
+        'ㄺ' => JONG_LG,
+        'ㄻ' => JONG_LM,
+        'ㄼ' => JONG_LB,
+        'ㄽ' => JONG_LS,
+        'ㄾ' => JONG_LT,
+        'ㄿ' => JONG_LP,
+        'ㅀ' => JONG_LH,
+        'ㅁ' => JONG_M,
+        'ㅂ' => JONG_B,
+        'ㅄ' => JONG_BS,
+        'ㅅ' => JONG_S,
+        'ㅆ' => JONG_SS,
+        'ㅇ' => JONG_NG,
+        'ㅈ' => JONG_J,
+        'ㅊ' => JONG_CH,
+        'ㅋ' => JONG_K,
+        'ㅌ' => JONG_T,
+        'ㅍ' => JONG_P,
+        'ㅎ' => JONG_H,
+        _ => return None,
+    })
+}
+
+fn combine_compat_jong_pair(a: u8, b: u8) -> Option<u8> {
+    Some(match (a, b) {
+        (JONG_G, JONG_S) => JONG_GS,
+        (JONG_N, JONG_J) => JONG_NJ,
+        (JONG_N, JONG_H) => JONG_NH,
+        (JONG_R, JONG_G) => JONG_LG,
+        (JONG_R, JONG_M) => JONG_LM,
+        (JONG_R, JONG_B) => JONG_LB,
+        (JONG_R, JONG_S) => JONG_LS,
+        (JONG_R, JONG_T) => JONG_LT,
+        (JONG_R, JONG_P) => JONG_LP,
+        (JONG_R, JONG_H) => JONG_LH,
+        (JONG_B, JONG_S) => JONG_BS,
+        _ => return None,
+    })
+}
+
+/// Item 10: Normalize Korean NFD Jamo (U+1100..U+11FF) and Hangul Compatibility
+/// Jamo sequences (U+3131..U+3163) into precomposed NFC syllables while
+/// maintaining a byte-offset map back into `raw`.
+pub(super) fn normalize_with_map(raw: &str) -> (String, Vec<usize>) {
+    let chars: Vec<(usize, char)> = raw.char_indices().collect();
+    let mut norm = String::with_capacity(raw.len());
+    let mut map = Vec::with_capacity(chars.len() + 1);
+    let mut i = 0;
+    while i < chars.len() {
+        let (byte_start, c) = chars[i];
+
+        // 1. Precomposed syllable without jong + trailing NFD jong
+        if let Some(sy) = decompose(c)
+            && sy.jong == JONG_NONE
+            && i + 1 < chars.len()
+            && let Some(t) = nfd_jong(chars[i + 1].1)
+            && let Some(comp) = compose_syllable(sy.cho, sy.jung, t)
+        {
+            map.push(byte_start);
+            norm.push(comp);
+            i += 2;
+            continue;
+        }
+
+        // 2. NFD L + V (+ optional T)
+        if let Some(l) = nfd_cho(c)
+            && i + 1 < chars.len()
+            && let Some(v) = nfd_jung(chars[i + 1].1)
+        {
+            let (t, step) = if i + 2 < chars.len()
+                && let Some(t) = nfd_jong(chars[i + 2].1)
+            {
+                (t, 3)
+            } else {
+                (JONG_NONE, 2)
+            };
+            if let Some(comp) = compose_syllable(l, v, t) {
+                map.push(byte_start);
+                norm.push(comp);
+                i += step;
+                continue;
+            }
+        }
+
+        // 3. Compatibility Jamo sequence: C + V (+ optional C1 (+ optional C2))
+        if let Some(l) = compat_cho(c)
+            && i + 1 < chars.len()
+            && let Some(v) = compat_jung(chars[i + 1].1)
+        {
+            let mut step = 2;
+            let mut t = JONG_NONE;
+            if i + 2 < chars.len()
+                && let Some(j1) = compat_jong(chars[i + 2].1)
+            {
+                let next_is_vowel = i + 3 < chars.len() && compat_jung(chars[i + 3].1).is_some();
+                if !next_is_vowel {
+                    // Check for 2-char complex coda if followed by non-vowel.
+                    if i + 3 < chars.len()
+                        && let Some(j2) = compat_jong(chars[i + 3].1)
+                        && let Some(complex) = combine_compat_jong_pair(j1, j2)
+                    {
+                        let after_is_vowel =
+                            i + 4 < chars.len() && compat_jung(chars[i + 4].1).is_some();
+                        if !after_is_vowel {
+                            t = complex;
+                            step = 4;
+                        } else {
+                            t = j1;
+                            step = 3;
+                        }
+                    } else {
+                        t = j1;
+                        step = 3;
+                    }
+                }
+            }
+            if let Some(comp) = compose_syllable(l, v, t) {
+                map.push(byte_start);
+                norm.push(comp);
+                i += step;
+                continue;
+            }
+        }
+
+        map.push(byte_start);
+        norm.push(c);
+        i += 1;
+    }
+    map.push(raw.len());
+    (norm, map)
+}
+
+pub(super) fn normalize(raw: &str) -> String {
+    normalize_with_map(raw).0
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -370,7 +571,6 @@ fn jong_to_cho(jong: u8) -> Option<u8> {
 }
 
 fn split_complex_jong(jong: u8) -> Option<(u8, u8)> {
-    // Returns (remaining_jong, moved_cho) for liaison before ㅇ.
     Some(match jong {
         JONG_GS => (JONG_G, CHO_SS),
         JONG_NJ => (JONG_N, CHO_J),
@@ -422,23 +622,44 @@ fn tensify(cho: u8) -> u8 {
     }
 }
 
-/// Apply standard Korean phonological rules in order:
-/// 1. Liaison (연음), palatalization (구개음화), aspiration (거센소리되기), ㅎ weakening (ㅎ 약화)
-/// 2. Coda neutralization (음절의 끝소리 규칙)
-/// 3. Nasalization (비음화)
-/// 4. Liquidization (유음화)
-/// 5. Tensification (경음화)
-fn apply_phonology(units: &mut [Unit]) {
+/// Apply standard Korean phonological rules on a single unit sequence.
+/// `lg_as_r_mask` controls per-position handling of ㄺ + ㄱ: bit set => ㄹㄲ
+/// (verbal stem reading, e.g. 읽고→일꼬); bit clear => ㄱㄲ (noun reading, e.g. 닭고기→닥꼬기).
+fn apply_phonology_once(units: &mut [Unit], lg_as_r_mask: u8) {
     let n = units.len();
     if n == 0 {
         return;
     }
 
-    // Pass 1: liaison, palatalization, ㅎ aspiration & weakening.
+    // Track ㄺ + ㄱ positions for dual reading (Item 8), and 밟- before consonant (Std Pron. §10).
+    let mut lg_idx = 0u8;
     for i in 0..n.saturating_sub(1) {
         let (Unit::Syll(mut cur), Unit::Syll(mut next)) = (units[i], units[i + 1]) else {
             continue;
         };
+
+        if cur.jong == JONG_LG && next.cho == CHO_G {
+            if lg_idx < 8 && (lg_as_r_mask & (1 << lg_idx)) != 0 {
+                cur.jong = JONG_R;
+                next.cho = CHO_GG;
+                units[i] = Unit::Syll(cur);
+                units[i + 1] = Unit::Syll(next);
+            }
+            lg_idx = lg_idx.saturating_add(1);
+            continue;
+        }
+
+        // Standard Pronunciation §10 exception: 밟- before consonant is pronounced with ㅂ coda.
+        if cur.cho == CHO_B
+            && cur.jung == JUNG_A
+            && cur.jong == JONG_LB
+            && next.cho != CHO_IEUNG
+            && next.cho != CHO_H
+        {
+            cur.jong = JONG_B;
+            units[i] = Unit::Syll(cur);
+            continue;
+        }
 
         if next.cho == CHO_IEUNG {
             match cur.jong {
@@ -460,6 +681,11 @@ fn apply_phonology(units: &mut [Unit]) {
                 }
                 JONG_T if next.jung == JUNG_I => {
                     cur.jong = JONG_NONE;
+                    next.cho = CHO_CH;
+                }
+                // ㄾ + 이 palatalization (e.g. 훑이다 → 훌치다).
+                JONG_LT if next.jung == JUNG_I => {
+                    cur.jong = JONG_R;
                     next.cho = CHO_CH;
                 }
                 j => {
@@ -486,6 +712,10 @@ fn apply_phonology(units: &mut [Unit]) {
                     cur.jong = JONG_NONE;
                     next.cho = CHO_T;
                 }
+                JONG_LT => {
+                    cur.jong = JONG_R;
+                    next.cho = CHO_T;
+                }
                 JONG_J | JONG_CH => {
                     cur.jong = JONG_NONE;
                     next.cho = CHO_CH;
@@ -502,7 +732,6 @@ fn apply_phonology(units: &mut [Unit]) {
                     cur.jong = JONG_R;
                     next.cho = CHO_P;
                 }
-                // Colloquial ㅎ weakening after sonorants or vowels (e.g. 손흥민 → 소능민).
                 JONG_N | JONG_R | JONG_M => {
                     if let Some(moved) = jong_to_cho(cur.jong) {
                         cur.jong = JONG_NONE;
@@ -604,7 +833,60 @@ fn apply_phonology(units: &mut [Unit]) {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Produce phonological unit variants (multiple when ㄺ + ㄱ appears).
+fn phonemize_unit_variants(s: &str) -> (Vec<Vec<Unit>>, usize) {
+    let base = text_to_units(s);
+    let lg_count = base
+        .windows(2)
+        .filter(|w| {
+            matches!(
+                w,
+                [Unit::Syll(a), Unit::Syll(b)] if a.jong == JONG_LG && b.cho == CHO_G
+            )
+        })
+        .count()
+        .min(2);
+    let num_masks = 1u8 << lg_count;
+    let mut unit_variants: Vec<Vec<Unit>> = Vec::with_capacity(num_masks as usize);
+    let mut syllables = 0usize;
+    for mask in 0..num_masks {
+        let mut copy = base.clone();
+        apply_phonology_once(&mut copy, mask);
+        syllables = copy.len();
+        if !copy.is_empty() && !unit_variants.contains(&copy) {
+            unit_variants.push(copy);
+        }
+    }
+    (unit_variants, syllables)
+}
+
+fn bounded_distance_phones(a: &[Phone], b: &[Phone], limit: f64, row: &mut Vec<f64>) -> f64 {
+    row.resize(b.len() + 1, 0.0);
+    row[0] = 0.0;
+    for (j, &y) in b.iter().enumerate() {
+        row[j + 1] = row[j] + gap_cost(y);
+    }
+    for &x in a {
+        let mut prev = row[0];
+        let gx = gap_cost(x);
+        row[0] += gx;
+        let mut least = row[0];
+        for (j, &y) in b.iter().enumerate() {
+            let d = (prev + sub_cost(x, y))
+                .min(row[j + 1] + gx)
+                .min(row[j] + gap_cost(y));
+            prev = row[j + 1];
+            row[j + 1] = d;
+            least = least.min(d);
+        }
+        if least > limit {
+            return f64::INFINITY;
+        }
+    }
+    row[b.len()]
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Phone {
     Onset(u8),
     Vowel(u8),
@@ -658,22 +940,17 @@ fn onset_cost(a: u8, b: u8) -> f64 {
     let ga = onset_group(a);
     let gb = onset_group(b);
     if ga == gb {
-        // Lenis / aspirated / fortis within the same place of articulation.
         return 0.25;
     }
-    // ㄹ ↔ ㄴ confusion
     if matches!((a, b), (CHO_R, CHO_N) | (CHO_N, CHO_R)) {
         return 0.30;
     }
-    // Alveolar stop/affricate/fricative proximity (ㄷ↔ㅈ, ㅅ↔ㅈ/ㅊ)
     if matches!((ga, gb), (2, 4) | (4, 2) | (5, 4) | (4, 5)) {
         return 0.45;
     }
-    // Nasals ㄴ↔ㅁ
     if matches!((a, b), (CHO_N, CHO_M) | (CHO_M, CHO_N)) {
         return 0.45;
     }
-    // ㅎ with velar/glottal or alveolar (e.g. 해↔대, 흥↔금)
     if a == CHO_H || b == CHO_H {
         return 0.60;
     }
@@ -684,7 +961,6 @@ fn vowel_cost(a: u8, b: u8) -> f64 {
     if a == b {
         return 0.0;
     }
-    // ㅐ ↔ ㅔ, ㅒ ↔ ㅖ, ㅙ ↔ ㅞ ↔ ㅚ (merged in modern Korean)
     if matches!(
         (a, b),
         (JUNG_AE, JUNG_E)
@@ -700,12 +976,10 @@ fn vowel_cost(a: u8, b: u8) -> f64 {
     ) {
         return 0.10;
     }
-    // Back/central vowel cluster: ㅗ / ㅓ / ㅜ / ㅡ
     let back = |v: u8| matches!(v, JUNG_O | JUNG_EO | JUNG_U | JUNG_EU);
     if back(a) && back(b) {
         return 0.30;
     }
-    // Related glide/diphthong pairs
     let close = matches!(
         (a, b),
         (JUNG_A, JUNG_YA)
@@ -761,22 +1035,18 @@ fn coda_cost(a: u8, b: u8) -> f64 {
     if a == b {
         return 0.0;
     }
-    // ㄴ ↔ ㅇ coda
     if matches!((a, b), (JONG_N, JONG_NG) | (JONG_NG, JONG_N)) {
         return 0.25;
     }
-    // ㄹ ↔ ㄴ coda
     if matches!((a, b), (JONG_R, JONG_N) | (JONG_N, JONG_R)) {
         return 0.30;
     }
-    // Nasals ㅁ ↔ ㄴ / ㅇ
     if matches!(
         (a, b),
         (JONG_M, JONG_N) | (JONG_N, JONG_M) | (JONG_M, JONG_NG) | (JONG_NG, JONG_M)
     ) {
         return 0.35;
     }
-    // Unreleased stops ㄱ / ㄷ / ㅂ
     let stop = |j: u8| matches!(j, JONG_G | JONG_D | JONG_B);
     if stop(a) && stop(b) {
         return 0.40;
@@ -820,50 +1090,147 @@ fn gap_cost(p: Phone) -> f64 {
     }
 }
 
-fn bounded_distance(a: &[Phone], b: &[Phone], limit: f64, row: &mut Vec<f64>) -> f64 {
-    row.resize(b.len() + 1, 0.0);
-    row[0] = 0.0;
-    for (j, &y) in b.iter().enumerate() {
-        row[j + 1] = row[j] + gap_cost(y);
-    }
-    for &x in a {
-        let mut prev = row[0];
-        let gx = gap_cost(x);
-        row[0] += gx;
-        let mut least = row[0];
-        for (j, &y) in b.iter().enumerate() {
-            let d = (prev + sub_cost(x, y))
-                .min(row[j + 1] + gx)
-                .min(row[j] + gap_cost(y));
-            prev = row[j + 1];
-            row[j + 1] = d;
-            least = least.min(d);
+fn tolerance_for(syllables: usize, multi_word: bool) -> Option<f64> {
+    let base: f64 = match syllables {
+        0..=1 => return None,
+        2 => 0.08,
+        3 => 0.14,
+        4 => 0.16,
+        _ => 0.18,
+    };
+    if multi_word {
+        if syllables < 4 {
+            None
+        } else {
+            Some((base * 0.5).min(0.08))
         }
-        if least > limit {
-            return f64::INFINITY;
-        }
+    } else {
+        Some(base)
     }
-    row[b.len()]
 }
 
 #[derive(Clone, Debug)]
 struct Target {
-    phones: Vec<Phone>,
+    unit_variants: Vec<Vec<Unit>>,
+    variants: Vec<Vec<Phone>>,
     syllables: usize,
+    no_space: String,
+    chars: Vec<char>,
 }
 
 impl Target {
     fn from_str(s: &str) -> Self {
-        let mut units = text_to_units(s);
-        apply_phonology(&mut units);
-        let (phones, syllables) = units_to_phones(&units);
-        Self { phones, syllables }
+        let norm = normalize(s);
+        let no_space: String = norm.chars().filter(|c| !c.is_whitespace()).collect();
+        let chars: Vec<char> = no_space.chars().collect();
+        let (unit_variants, syllables) = phonemize_unit_variants(&norm);
+        let mut variants = Vec::with_capacity(unit_variants.len());
+        for uv in &unit_variants {
+            let (phones, _) = units_to_phones(uv);
+            if !phones.is_empty() && !variants.contains(&phones) {
+                variants.push(phones);
+            }
+        }
+        Self {
+            unit_variants,
+            variants,
+            syllables,
+            no_space,
+            chars,
+        }
     }
+}
+
+/// Rules 1, 3, 5 for Korean:
+/// - Rule 3: If the window ends in a valid particle and stripping it yields a
+///   literal prefix of the target term (e.g. 일본에 -> 일본어, 한국은 -> 한국인,
+///   아이의 -> 아이유), reject.
+/// - Rule 1 & 5: If the window and target share a literal prefix or suffix
+///   (at least 1 Hangul syllable), evaluate the differing residual segment on
+///   its own length-appropriate tolerance using context-applied phonological units.
+fn residual_ok(sample: &Target, target: &Target, row: &mut Vec<f64>) -> bool {
+    if sample.no_space == target.no_space {
+        return true;
+    }
+
+    // Rule 3: Trailing particle whose stem is a literal prefix of the target.
+    for &(p, rule) in PARTICLES {
+        if let Some(stem) = sample.no_space.strip_suffix(p)
+            && !stem.is_empty()
+            && let Some(prev_char) = stem.chars().next_back()
+            && batchim_matches(prev_char, rule)
+            && target.no_space.starts_with(stem)
+        {
+            return false;
+        }
+    }
+
+    // Rule 1: Shared literal prefix / suffix (at least 1 Hangul syllable).
+    // Only applies when character count equals unit count (pure Hangul/1-to-1 units).
+    if sample.chars.len() != sample.syllables || target.chars.len() != target.syllables {
+        return true;
+    }
+    let sn = sample.chars.len();
+    let tn = target.chars.len();
+    let min_n = sn.min(tn);
+    let mut pre = 0;
+    while pre < min_n && sample.chars[pre] == target.chars[pre] {
+        pre += 1;
+    }
+    let mut suf = 0;
+    while pre + suf < min_n && sample.chars[sn - 1 - suf] == target.chars[tn - 1 - suf] {
+        suf += 1;
+    }
+    let shared_has_hangul = sample.chars[..pre]
+        .iter()
+        .chain(&sample.chars[sn - suf..])
+        .any(|&c| is_hangul_syllable(c));
+    if !shared_has_hangul || (pre == 0 && suf == 0) {
+        return true;
+    }
+    let s_rem_end = sn - suf;
+    let t_rem_end = tn - suf;
+    let rem_syll = (s_rem_end - pre).max(t_rem_end - pre);
+    if rem_syll == 0 {
+        return true;
+    }
+
+    for su in &sample.unit_variants {
+        if su.len() != sn {
+            continue;
+        }
+        let (sp, _) = units_to_phones(&su[pre..s_rem_end]);
+        for tu in &target.unit_variants {
+            if tu.len() != tn {
+                continue;
+            }
+            let (tp, _) = units_to_phones(&tu[pre..t_rem_end]);
+            let denom = sp.len().max(tp.len());
+            if denom == 0 {
+                continue;
+            }
+            let tol = match rem_syll {
+                1 => match denom {
+                    0..=1 => 0.10,
+                    2 => 0.18,
+                    _ => 0.27,
+                },
+                2 => 0.08,
+                3 => 0.14,
+                4 => 0.16,
+                _ => 0.18,
+            };
+            let limit = tol * denom as f64 + 1e-9;
+            if bounded_distance_phones(&sp, &tp, limit, row) <= limit {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 pub struct Sound {
     targets: Vec<Target>,
-    pub max_syllables: usize,
 }
 
 impl Sound {
@@ -880,64 +1247,233 @@ impl Sound {
         let targets: Vec<Target> = sources
             .into_iter()
             .map(Target::from_str)
-            .filter(|t| !t.phones.is_empty())
+            .filter(|t| !t.variants.is_empty())
             .collect();
-        let max_syllables = targets.iter().map(|t| t.syllables).max().unwrap_or(0);
-        Self {
-            targets,
-            max_syllables,
-        }
-    }
-
-    fn error(&self, sample: &Target, multi_word: bool, row: &mut Vec<f64>) -> Option<f64> {
-        let mut best: Option<f64> = None;
-        for target in &self.targets {
-            if let Some(e) = compare_target(sample, target, multi_word, row) {
-                best = Some(best.map_or(e, |b| b.min(e)));
-            }
-        }
-        best
+        Self { targets }
     }
 }
 
-fn compare_target(
-    sample: &Target,
-    target: &Target,
-    multi_word: bool,
-    row: &mut Vec<f64>,
-) -> Option<f64> {
-    if sample.phones.is_empty() || target.phones.is_empty() {
-        return None;
-    }
-    if sample.syllables != target.syllables {
-        return None;
-    }
-    let denom = sample.phones.len().max(target.phones.len()) as f64;
-    let base_tol: f64 = match target.syllables {
-        0..=1 => return None,
-        2 => 0.08,
-        3 => 0.14,
-        4 => 0.16,
-        _ => 0.18,
-    };
-    let tolerance = if multi_word {
-        if target.syllables < 4 {
-            return None;
+struct TrieNode {
+    phone: Option<Phone>,
+    children: Vec<usize>,
+    min_len: usize,
+    max_len: usize,
+    entries: Vec<(usize, usize)>, // (item_idx, phone_len)
+}
+
+impl TrieNode {
+    fn new(phone: Option<Phone>) -> Self {
+        Self {
+            phone,
+            children: Vec::new(),
+            min_len: usize::MAX,
+            max_len: 0,
+            entries: Vec::new(),
         }
-        (base_tol * 0.5).min(0.08)
-    } else {
-        base_tol
-    };
-    let limit = tolerance * denom + 1e-9;
-    let min_gap = sample.phones.len().abs_diff(target.phones.len()) as f64 * 0.35;
-    if min_gap > limit {
-        return None;
     }
-    let dist = bounded_distance(&sample.phones, &target.phones, limit, row);
-    if dist > limit {
-        return None;
+}
+
+struct SyllBucket {
+    nodes: Vec<TrieNode>,
+}
+
+impl SyllBucket {
+    fn new() -> Self {
+        Self {
+            nodes: vec![TrieNode::new(None)],
+        }
     }
-    Some(dist / denom)
+
+    fn insert(&mut self, phones: &[Phone], item_idx: usize) {
+        let plen = phones.len();
+        let mut cur = 0usize;
+        let mut path = Vec::with_capacity(plen + 1);
+        path.push(cur);
+        for &p in phones {
+            let next = self.nodes[cur]
+                .children
+                .iter()
+                .copied()
+                .find(|&c| self.nodes[c].phone == Some(p));
+            cur = match next {
+                Some(id) => id,
+                None => {
+                    let id = self.nodes.len();
+                    self.nodes.push(TrieNode::new(Some(p)));
+                    self.nodes[cur].children.push(id);
+                    id
+                }
+            };
+            path.push(cur);
+        }
+        self.nodes[cur].entries.push((item_idx, plen));
+        for nid in path {
+            let n = &mut self.nodes[nid];
+            n.min_len = n.min_len.min(plen);
+            n.max_len = n.max_len.max(plen);
+        }
+    }
+
+    fn search(
+        &self,
+        sample: &[Phone],
+        tolerance: f64,
+        allowed: &[bool],
+        items: &[Item],
+        dp_stack: &mut Vec<Vec<f64>>,
+        out: &mut Vec<(usize, f64)>,
+    ) {
+        let slen = sample.len();
+        if slen == 0 {
+            return;
+        }
+        if dp_stack.is_empty() {
+            dp_stack.push(Vec::new());
+        }
+        let row0 = &mut dp_stack[0];
+        row0.resize(slen + 1, 0.0);
+        row0[0] = 0.0;
+        for (j, &s) in sample.iter().enumerate() {
+            row0[j + 1] = row0[j] + gap_cost(s);
+        }
+        for &child in &self.nodes[0].children {
+            self.dfs(
+                child, 1, sample, slen, tolerance, allowed, items, dp_stack, out,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dfs(
+        &self,
+        node_id: usize,
+        depth: usize,
+        sample: &[Phone],
+        slen: usize,
+        tolerance: f64,
+        allowed: &[bool],
+        items: &[Item],
+        dp_stack: &mut Vec<Vec<f64>>,
+        out: &mut Vec<(usize, f64)>,
+    ) {
+        let node = &self.nodes[node_id];
+        let sub_limit = tolerance * slen.max(node.max_len) as f64 + 1e-9;
+        let min_diff = if slen < node.min_len {
+            node.min_len - slen
+        } else {
+            slen.saturating_sub(node.max_len)
+        };
+        if min_diff as f64 * 0.35 > sub_limit {
+            return;
+        }
+
+        let Some(tp) = node.phone else {
+            return;
+        };
+        if dp_stack.len() <= depth {
+            dp_stack.push(vec![0.0; slen + 1]);
+        }
+        let (left_slice, right_slice) = dp_stack.split_at_mut(depth);
+        let prev_row = &left_slice[depth - 1];
+        let cur_row = &mut right_slice[0];
+        cur_row.resize(slen + 1, 0.0);
+
+        let gt = gap_cost(tp);
+        cur_row[0] = prev_row[0] + gt;
+        let mut least = cur_row[0];
+        for (j, &s) in sample.iter().enumerate() {
+            let d = (prev_row[j] + sub_cost(s, tp))
+                .min(prev_row[j + 1] + gt)
+                .min(cur_row[j] + gap_cost(s));
+            cur_row[j + 1] = d;
+            least = least.min(d);
+        }
+        if least > sub_limit {
+            return;
+        }
+
+        if !node.entries.is_empty() {
+            let dist = cur_row[slen];
+            for &(item_idx, plen) in &node.entries {
+                let item = &items[item_idx];
+                if !allowed[item.id] {
+                    continue;
+                }
+                let denom = slen.max(plen) as f64;
+                let limit = tolerance * denom + 1e-9;
+                if dist <= limit {
+                    out.push((item_idx, dist / denom));
+                }
+            }
+        }
+
+        for &child in &node.children {
+            self.dfs(
+                child,
+                depth + 1,
+                sample,
+                slen,
+                tolerance,
+                allowed,
+                items,
+                dp_stack,
+                out,
+            );
+        }
+    }
+}
+
+/// Indexed Korean matcher: syllable-bucketed Prefix-Sharing Phone Trie, plus
+/// O(1) exact lookups for 2–3 syllable spaced matches and pure-ASCII acronyms.
+pub struct Index {
+    buckets: HashMap<usize, SyllBucket>,
+    exact_no_space: HashMap<String, Vec<usize>>,
+    exact_phones: HashMap<(usize, Vec<Phone>), Vec<usize>>,
+    pub max_syllables: usize,
+}
+
+impl Index {
+    pub fn build(items: &[Item]) -> Self {
+        let mut buckets: HashMap<usize, SyllBucket> = HashMap::new();
+        let mut exact_no_space: HashMap<String, Vec<usize>> = HashMap::new();
+        let mut exact_phones: HashMap<(usize, Vec<Phone>), Vec<usize>> = HashMap::new();
+        let mut max_syllables = 0usize;
+
+        for (item_idx, item) in items.iter().enumerate() {
+            let crate::Sound::Ko(sound) = &item.sound else {
+                continue;
+            };
+            for target in &sound.targets {
+                if target.syllables < 2 {
+                    continue;
+                }
+                max_syllables = max_syllables.max(target.syllables);
+                let bucket = buckets
+                    .entry(target.syllables)
+                    .or_insert_with(SyllBucket::new);
+                for phones in &target.variants {
+                    bucket.insert(phones, item_idx);
+                    exact_phones
+                        .entry((target.syllables, phones.clone()))
+                        .or_default()
+                        .push(item_idx);
+                }
+                if !target.no_space.is_empty() {
+                    exact_no_space
+                        .entry(target.no_space.clone())
+                        .or_default()
+                        .push(item_idx);
+                }
+            }
+        }
+
+        Self {
+            buckets,
+            exact_no_space,
+            exact_phones,
+            max_syllables,
+        }
+    }
 }
 
 pub fn expand(_term: &str, _cfg: &mut Config) -> Result<()> {
@@ -994,6 +1530,10 @@ fn is_ko_space(c: char) -> bool {
     c.is_whitespace() && !matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
 }
 
+fn is_ko_boundary(c: char) -> bool {
+    is_ko_space(c) || is_ko_punct(c)
+}
+
 pub(super) fn eojeols(text: &str) -> Vec<Eojeol> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
@@ -1026,7 +1566,6 @@ pub(super) fn eojeols(text: &str) -> Vec<Eojeol> {
 
 fn batchim_matches(prev: char, rule: Batchim) -> bool {
     let Some(sy) = decompose(prev) else {
-        // Non-Hangul (e.g. digits/ASCII before particle): allow any particle.
         return true;
     };
     match rule {
@@ -1038,8 +1577,6 @@ fn batchim_matches(prev: char, rule: Batchim) -> bool {
     }
 }
 
-/// Candidate end scalar positions within `eojeol`: the full eojeol end, plus
-/// positions right before any recognized trailing particle (keeping at least 1 char).
 pub(super) fn candidate_ends(text: &str, b: &[usize], start: usize, eojeol: &Eojeol) -> Vec<usize> {
     let mut ends = vec![eojeol.end];
     let slice = &text[b[eojeol.start]..b[eojeol.end]];
@@ -1061,49 +1598,61 @@ pub(super) fn candidate_ends(text: &str, b: &[usize], start: usize, eojeol: &Eoj
     ends
 }
 
-/// Check if `(start, end)` is a valid Korean literal/convert boundary:
-/// starts at an eojeol start and ends at an eojeol end or right before a particle.
-pub(super) fn valid_span(
-    text: &str,
-    b: &[usize],
-    eojeols: &[Eojeol],
-    start: usize,
-    end: usize,
-) -> bool {
-    let Ok(first) = eojeols.binary_search_by_key(&start, |e| e.start) else {
+/// Item 9: Korean literal aliases and `convert` may contain punctuation (e.g.
+/// `K-Bank`, `K.Bank`). Both sides must sit at eojeol boundaries (whitespace,
+/// punctuation, or text edges), OR the right side may be followed immediately
+/// by a valid Korean nominal particle ending at an eojeol boundary.
+pub(super) fn valid_literal_span(text: &str, b: &[usize], start: usize, end: usize) -> bool {
+    if start >= end || end >= b.len() {
+        return false;
+    }
+    let left = &text[..b[start]];
+    if let Some(prev) = left.chars().next_back()
+        && !is_ko_boundary(prev)
+    {
+        return false;
+    }
+    let right = &text[b[end]..];
+    let Some(next) = right.chars().next() else {
+        return true;
+    };
+    if is_ko_boundary(next) {
+        return true;
+    }
+    // Check if the remaining suffix up to the next space/punctuation is a valid particle.
+    let tail_len = right
+        .char_indices()
+        .find_map(|(idx, c)| is_ko_boundary(c).then_some(idx))
+        .unwrap_or(right.len());
+    let tail = &right[..tail_len];
+    let Some(prev_char) = text[b[start]..b[end]].chars().next_back() else {
         return false;
     };
-    for (idx, e) in eojeols.iter().enumerate().skip(first) {
-        if idx > first && !e.join_prev {
-            return false;
-        }
-        if end <= e.end {
-            return candidate_ends(text, b, start, e).contains(&end);
-        }
-    }
-    false
+    PARTICLES
+        .iter()
+        .any(|&(p, rule)| p == tail && batchim_matches(prev_char, rule))
 }
 
-pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Eojeol]) -> Result<()> {
-    let targets: Vec<(&Item, &Sound)> = items
-        .iter()
-        .filter_map(|item| {
-            let super::Sound::Ko(sound) = &item.sound else {
-                return None;
-            };
-            (scan.allowed[item.id] && !sound.targets.is_empty()).then_some((item, sound))
-        })
-        .collect();
-    if targets.is_empty() || words.is_empty() {
+#[allow(clippy::too_many_arguments)]
+pub(super) fn fuzzy(
+    scan: &mut Scan,
+    norm_text: &str,
+    norm_b: &[usize],
+    norm_busy: &[bool],
+    orig_pos: &[usize],
+    items: &[Item],
+    index: &Index,
+    words: &[Eojeol],
+) -> Result<()> {
+    if index.max_syllables == 0 || words.is_empty() {
         return Ok(());
     }
-    let max_syll = targets
-        .iter()
-        .map(|(_, s)| s.max_syllables)
-        .max()
-        .unwrap_or(0)
-        + 1;
-    let mut row = Vec::new();
+    let max_syll = index.max_syllables;
+    let mut dp_stack: Vec<Vec<f64>> = Vec::with_capacity(max_syll * 3 + 4);
+    let mut hits: Vec<(usize, f64)> = Vec::new();
+    let mut res_row: Vec<f64> = Vec::new();
+    let mut no_space_buf = String::new();
+
     for (i, first) in words.iter().enumerate() {
         let start = first.start;
         for (j, word) in words.iter().enumerate().skip(i) {
@@ -1113,24 +1662,104 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Eojeol]) -> Result<()> {
             if word.end - start > max_syll + 6 {
                 break;
             }
-            for end in candidate_ends(scan.text, &scan.b, start, word) {
-                if scan.busy[start..end].contains(&true) {
+            let multi_word = j > i;
+            for end in candidate_ends(norm_text, norm_b, start, word) {
+                if norm_busy[start..end].contains(&true) {
                     continue;
                 }
-                let raw = &scan.text[scan.b[start]..scan.b[end]];
-                // Require at least one Hangul syllable in the candidate window unless
-                // it has letters/digits (e.g. "NC소프트" has Hangul, "2정제" has Hangul).
-                if !raw.chars().any(is_hangul_syllable) {
-                    continue;
-                }
+                let raw = &norm_text[norm_b[start]..norm_b[end]];
+                let has_hangul = raw.chars().any(is_hangul_syllable);
+
+                // Item 11: Classify non-Hangul windows.
+                let pure_acronym = if !has_hangul {
+                    if multi_word {
+                        continue;
+                    }
+                    let mut all_upper = true;
+                    let mut any_char = false;
+                    for c in raw.chars() {
+                        any_char = true;
+                        if !c.is_ascii_uppercase() {
+                            all_upper = false;
+                            break;
+                        }
+                    }
+                    // Pure digits or non-acronym Latin words are never replaced.
+                    if !any_char || !all_upper {
+                        continue;
+                    }
+                    true
+                } else {
+                    false
+                };
+
                 let sample = Target::from_str(raw);
                 if sample.syllables < 2 || sample.syllables > max_syll {
                     continue;
                 }
-                let multi_word = j > i;
-                for &(item, sound) in &targets {
-                    if let Some(err) = sound.error(&sample, multi_word, &mut row) {
-                        scan.add(item, start, end, err);
+
+                let orig_start = orig_pos[start];
+                let orig_end = orig_pos[end];
+
+                // Item 11: Pure ASCII acronyms only match when spoken Korean phones are identical.
+                if pure_acronym {
+                    for phones in &sample.variants {
+                        if let Some(cands) =
+                            index.exact_phones.get(&(sample.syllables, phones.clone()))
+                        {
+                            for &item_idx in cands {
+                                let item = &items[item_idx];
+                                if scan.allowed[item.id] {
+                                    scan.add(item, orig_start, orig_end, 0.0);
+                                }
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // Item 11: Spaced 2-3 syllable terms only match when characters ignoring spaces are identical.
+                if multi_word && sample.syllables <= 3 {
+                    no_space_buf.clear();
+                    no_space_buf.extend(raw.chars().filter(|c| !c.is_whitespace()));
+                    if let Some(cands) = index.exact_no_space.get(&no_space_buf) {
+                        for &item_idx in cands {
+                            let item = &items[item_idx];
+                            if scan.allowed[item.id] {
+                                scan.add(item, orig_start, orig_end, 0.0);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                let Some(tolerance) = tolerance_for(sample.syllables, multi_word) else {
+                    continue;
+                };
+                let Some(bucket) = index.buckets.get(&sample.syllables) else {
+                    continue;
+                };
+                for phones in &sample.variants {
+                    hits.clear();
+                    bucket.search(
+                        phones,
+                        tolerance,
+                        &scan.allowed,
+                        items,
+                        &mut dp_stack,
+                        &mut hits,
+                    );
+                    for &(item_idx, err) in &hits {
+                        let item = &items[item_idx];
+                        if let crate::Sound::Ko(sound) = &item.sound
+                            && !sound
+                                .targets
+                                .iter()
+                                .any(|t| residual_ok(&sample, t, &mut res_row))
+                        {
+                            continue;
+                        }
+                        scan.add(item, orig_start, orig_end, err);
                     }
                 }
             }
@@ -1143,8 +1772,12 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Eojeol]) -> Result<()> {
 mod tests {
     use super::*;
 
+    fn variants_of(s: &str) -> Vec<Vec<Phone>> {
+        Target::from_str(s).variants
+    }
+
     fn phones_of(s: &str) -> Vec<Phone> {
-        Target::from_str(s).phones
+        Target::from_str(s).variants.into_iter().next().unwrap()
     }
 
     #[test]
@@ -1172,22 +1805,49 @@ mod tests {
         // Spaces ignored inside term
         assert_eq!(phones_of("오징어 게임"), phones_of("오징어게임"));
         assert_eq!(phones_of("배달의 민족"), phones_of("배달의민족"));
+        // Item 8: ㄺ + ㄱ produces both ㄹㄲ (읽고→일꼬) and ㄱㄲ (닭고기→닥꼬기)
+        let ilg_go = variants_of("읽고");
+        assert!(ilg_go.contains(&phones_of("일꼬")));
+        assert!(ilg_go.contains(&phones_of("익꼬")));
+        let dak = variants_of("닭고기");
+        assert!(dak.contains(&phones_of("닥꼬기")));
+        assert!(dak.contains(&phones_of("달꼬기")));
+        // Item 8: ㄼ, ㄾ, ㅀ, ㄶ, ㅄ
+        assert_eq!(phones_of("밟다"), phones_of("밥따"));
+        assert_eq!(phones_of("넓다"), phones_of("널다"));
+        assert_eq!(phones_of("훑이다"), phones_of("훌치다"));
+        assert_eq!(phones_of("싫다"), phones_of("실타"));
+        assert_eq!(phones_of("많아"), phones_of("마나"));
+        assert_eq!(phones_of("값이"), phones_of("갑씨"));
+        assert_eq!(phones_of("없는"), phones_of("엄는"));
     }
 
     #[test]
-    fn eojeol_and_particle_boundaries() {
-        let text = "어제 오징어게임은, 배달의 민족에서!";
+    fn nfd_and_compat_jamo_normalization() {
+        let nfd = "\u{110B}\u{1175}\u{110C}\u{1165}\u{11BC}\u{110C}\u{1166}";
+        let (norm, map) = normalize_with_map(nfd);
+        assert_eq!(norm, "이정제");
+        assert_eq!(map.len(), 4);
+        assert_eq!(map[0], 0);
+        assert_eq!(map[3], nfd.len());
+
+        let compat = "ㅇㅣㅈㅓㅇㅈㅔ";
+        let (norm2, map2) = normalize_with_map(compat);
+        assert_eq!(norm2, "이정제");
+        assert_eq!(map2.len(), 4);
+        assert_eq!(map2[0], 0);
+        assert_eq!(map2[3], compat.len());
+    }
+
+    #[test]
+    fn literal_span_with_punctuation_and_particles() {
+        let text = "K-Bank, K.Bank. K-Bank는 K.Bank는 xK-Bank K-Banks";
         let b = boundaries(text);
-        let ws = eojeols(text);
-        assert_eq!(ws.len(), 4);
-        assert!(ws[1].join_prev); // 어제 -> 오징어게임은
-        assert!(!ws[2].join_prev); // comma breaks before 배달의
-        assert!(ws[3].join_prev); // 배달의 -> 민족에서
-        // "오징어게임" before "은"
-        assert!(valid_span(text, &b, &ws, ws[1].start, ws[1].end - 1));
-        // "배달의 민족" before "에서"
-        assert!(valid_span(text, &b, &ws, ws[2].start, ws[3].end - 2));
-        // Crossing comma must fail
-        assert!(!valid_span(text, &b, &ws, ws[1].start, ws[2].end));
+        assert!(valid_literal_span(text, &b, 0, 6)); // K-Bank,
+        assert!(valid_literal_span(text, &b, 8, 14)); // K.Bank.
+        assert!(valid_literal_span(text, &b, 16, 22)); // K-Bank는
+        assert!(valid_literal_span(text, &b, 24, 30)); // K.Bank는
+        assert!(!valid_literal_span(text, &b, 33, 39)); // xK-Bank
+        assert!(!valid_literal_span(text, &b, 40, 46)); // K-Banks
     }
 }

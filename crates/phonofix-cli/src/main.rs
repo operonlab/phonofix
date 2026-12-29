@@ -96,8 +96,10 @@ fn run() -> Result<()> {
                 ("g2p_en", include_str!("../data/g2p_en.LICENSE")),
                 ("ipadic", include_str!("../data/ipadic.LICENSE")),
                 ("jieba", include_str!("../data/jieba.LICENSE")),
+                ("lindera", include_str!("../data/lindera.LICENSE")),
                 ("opencc", include_str!("../data/opencc.LICENSE")),
                 ("pypinyin", include_str!("../data/pypinyin.LICENSE")),
+                ("rust-deps", include_str!("../data/rust-deps.LICENSE")),
             ] {
                 writeln!(stdout, "{name}\n{body}").map_err(|e| e.to_string())?;
             }

@@ -99,10 +99,19 @@ the text in paragraphs when one part should not affect another.
   `葬送のフリーレン`) can still be matched by sound without `reading`, though
   adding `reading` makes both pronunciation and `--lang auto` routing explicit.
 - **Korean** applies standard Korean phonological rules automatically and
-  ignores internal spaces (`오징어 게임` → `오징어게임`), reads Latin letters and
-  digits in Korean (`NC소프트` → `엔씨소프트`, `2정제` → `이정재`), and preserves
-  trailing particles. Add `reading` in Hangul when a term is written in Latin
-  script or non-phonetic spelling (e.g. `"BTS": {"reading": ["방탄소년단"]}`).
+  preserves trailing nominal particles. Add `reading` in Hangul when a term is
+  written in Latin script or non-phonetic spelling (e.g. `"BTS": {"reading": ["방탄소년단"]}`).
+  - **Internal spaces**: 4+ syllable terms match fuzzily across spaces
+    (`오징어 게임` → `오징어게임`); 2–3 syllable terms only match across spaces
+    when the letters without spaces are identical (`이 정재` → `이정재`, while
+    `이 정제` stays unchanged).
+  - **Latin letters & digits**: Mixed Hangul+alphanumeric words match by Korean
+    reading (`NC소프트` → `엔씨소프트`, `2정제` → `이정재`). Pure uppercase Latin
+    acronyms only match when their Korean letter-by-letter reading matches
+    exactly (`NC` → `엔씨`). Pure digits (`12`) are never replaced.
+  - **Punctuated aliases/conversions**: Literal `aliases` and `convert` entries
+    may include punctuation (e.g. `K-Bank`, `K.Bank`) and still match at eojeol
+    boundaries or before trailing particles.
 - **`--lang auto` routing order:** explicit `lang` field first; contains kana or
   kana `reading` → `ja`; contains Hangul (or Hangul `reading`) → `ko`; remaining
   Han characters → `zh`; everything else → `en`. Use `"lang": "ja"` for a
