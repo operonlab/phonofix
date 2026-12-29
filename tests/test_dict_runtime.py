@@ -194,6 +194,8 @@ def test_concurrent_read_never_returns_torn_state():
                 errors.append(f"negative version: {snap.version}")
             if not isinstance(snap.terms, tuple):
                 errors.append(f"terms not tuple: {type(snap.terms)}")
+            # 不讓出 GIL 的話，100 條空轉的讀取執行緒會把寫入端餓死
+            time.sleep(0.0005)
 
     def writer():
         for i in range(50):
