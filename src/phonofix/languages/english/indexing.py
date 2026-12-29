@@ -113,6 +113,12 @@ def build_search_index(
                 "canonical": str(item["canonical"]),
                 "phonetic": alias_phonetic,
                 "token_count": len(tokens),
+                "letters": "".join(ch for ch in alias if ch.isalpha()).lower(),
+                "has_digit": any(ch.isdigit() for ch in alias),
+                "is_spelled": all(
+                    tokenizer.is_spelled_word(alias[start:end])
+                    for start, end in tokenizer.get_word_indices(alias)
+                ),
                 "keywords": list(item.get("keywords", [])),
                 "exclude_when": list(item.get("exclude_when", [])),
                 "weight": float(item.get("weight", 0.0) or 0.0),

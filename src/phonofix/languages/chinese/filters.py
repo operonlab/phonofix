@@ -119,6 +119,11 @@ def is_valid_segment(*, segment: str) -> bool:
     return True
 
 
+def is_pure_chinese(segment: str) -> bool:
+    """片段是否全為漢字"""
+    return bool(re.fullmatch(r"[\u4e00-\u9fff]+", segment))
+
+
 def should_exclude_by_context(*, full_text: str, exclude_when: list[str]) -> bool:
     """
     檢查是否應根據上下文排除修正

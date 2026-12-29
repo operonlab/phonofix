@@ -171,19 +171,18 @@ class EnglishEngine(CorrectorEngine):
         ipa = self._backend.to_phonetic(term)
         self._logger.debug(f"  [IPA] {term} -> {ipa}")
 
+        user_aliases = list(dict.fromkeys(value["aliases"]))
+        generated: list[str] = []
         if self._enable_surface_variants:
             max_variants = int(value.get("max_variants", 30) or 30)
             with self._log_timing(f"generate_variants({term})"):
                 auto_variants = self._fuzzy_generator.generate_variants(term, max_variants=max_variants)
+            generated = self._filter_aliases_by_phonetic(list(auto_variants))[:max_variants]
 
-            current_aliases = set(value["aliases"])
-            for variant in auto_variants:
-                if variant != term and variant not in current_aliases:
-                    value["aliases"].append(variant)
-                    current_aliases.add(variant)
-
-        max_variants = int(value.get("max_variants", 30) or 30)
-        value["aliases"] = self._filter_aliases_by_phonetic(value["aliases"])[:max_variants]
+        # 去重與預設上限只管自動產生的變體，使用者列的同音別名不能被當成重複丟掉；
+        # 使用者明寫 max_variants 時才連自己的別名一起裁
+        aliases = user_aliases + [v for v in generated if v != term and v not in user_aliases]
+        value["aliases"] = aliases[: int(value["max_variants"])] if value.get("max_variants") else aliases
 
         if value["aliases"]:
             self._logger.debug(

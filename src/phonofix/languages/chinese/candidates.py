@@ -17,6 +17,7 @@ from typing import Any
 from .filters import (
     check_context_bonus,
     has_required_keyword,
+    is_pure_chinese,
     is_segment_protected,
     is_span_protected,
     is_valid_segment,
@@ -25,7 +26,7 @@ from .filters import (
 from .scoring import (
     calculate_final_score,
     calculate_pinyin_similarity,
-    check_initials_match,
+    calculate_syllable_error,
     get_dynamic_threshold,
 )
 from .types import ChineseCandidate, ChineseCandidateDraft, ChineseIndexItem
@@ -101,7 +102,6 @@ def process_fuzzy_match_draft(
     engine: Any,
     config: Any,
     utils: Any,
-    segment_initials: tuple[str, ...] | None = None,
     segment_syllables: tuple[str, ...] | None = None,
 ) -> ChineseCandidateDraft | None:
     """
@@ -110,10 +110,8 @@ def process_fuzzy_match_draft(
     核心邏輯:
     1. 檢查關鍵字必要條件 (如果有定義 keywords)
     2. 檢查上下文排除條件 (如果有定義 exclude_when)
-    3. 計算拼音相似度與錯誤率
-    4. 檢查是否超過容錯閾值
-    5. 檢查聲母是否匹配 (針對短詞)
-    6. 計算上下文加分
+    3. 逐音節比對（含聲調），超出該詞長的預算就排除；中英混合詞沿用整串拼音比對
+    4. 計算上下文加分
     """
     word_len = int(item["len"])
     backend = engine.backend
@@ -124,31 +122,34 @@ def process_fuzzy_match_draft(
     if should_exclude_by_context(full_text=context, exclude_when=item["exclude_when"]):
         return None
 
-    if not check_initials_match(
-        engine=engine,
-        config=config,
-        utils=utils,
-        segment=original_segment,
-        item=item,
-        segment_initials=segment_initials,
-    ):
-        return None
-
-    threshold = get_dynamic_threshold(word_len=word_len, is_mixed=bool(item["is_mixed"]))
-    _window_pinyin_str, error_ratio, is_fuzzy_match = calculate_pinyin_similarity(
-        engine=engine,
-        config=config,
-        utils=utils,
-        segment=original_segment,
-        target_pinyin_str=item["pinyin_str"],
-        segment_syllables=segment_syllables or backend.get_pinyin_syllables(original_segment),
-        target_syllables=item.get("pinyin_syllables"),
-    )
-    # 目前 drafts 不需要 window_pinyin_str；保留回傳值以避免未來要 trace/debug 時再改簽名
-    if is_fuzzy_match:
-        threshold = max(threshold, 0.15)
-    if error_ratio > threshold:
-        return None
+    if item["is_mixed"]:
+        threshold = get_dynamic_threshold(word_len=word_len, is_mixed=True)
+        _window_pinyin_str, error_ratio, _is_fuzzy_match = calculate_pinyin_similarity(
+            engine=engine,
+            config=config,
+            utils=utils,
+            segment=original_segment,
+            target_pinyin_str=item["pinyin_str"],
+            segment_syllables=segment_syllables or backend.get_pinyin_syllables(original_segment),
+            target_syllables=item.get("pinyin_syllables"),
+        )
+        if error_ratio > threshold:
+            return None
+    else:
+        # 純中文詞不會是夾著英數字的片段聽錯來的
+        if not is_pure_chinese(original_segment):
+            return None
+        syllable_error = calculate_syllable_error(
+            config=config,
+            utils=utils,
+            segment_syllables=segment_syllables or backend.get_pinyin_syllables(original_segment),
+            segment_tones=backend.get_tones(original_segment),
+            target_syllables=item["pinyin_syllables"],
+            target_tones=item["tones"],
+        )
+        if syllable_error is None:
+            return None
+        error_ratio = syllable_error
 
     has_context, context_distance = check_context_bonus(
         full_text=context,
@@ -225,7 +226,6 @@ def generate_fuzzy_candidate_drafts(
                     engine=engine,
                     config=config,
                     utils=utils,
-                    segment_initials=segment_initials,
                     segment_syllables=segment_syllables,
                 )
                 if draft:

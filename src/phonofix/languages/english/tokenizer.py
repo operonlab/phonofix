@@ -22,6 +22,23 @@ class EnglishTokenizer(Tokenizer):
 
     TOKEN_PATTERN = re.compile(r"[A-Za-z0-9]+(?:[+#.!]+[A-Za-z0-9]+)*[+#.!]*")
 
+    # 同一個詞被聽成幾段時，段與段之間只會有這些；隔著中文、標點或別的符號就不是同一個詞
+    WINDOW_GAP_PATTERN = re.compile(r"[ \t._'/-]{0,2}")
+
+    SPELLED_WORD_PATTERN = re.compile(
+        r"(?:[A-Za-z]|[A-Z]{2,5}|[B-DF-HJ-NP-TV-XZb-df-hj-np-tv-xz]{2,5})[+#.!]*"
+    )
+
+    @staticmethod
+    def is_spelled_word(word: str) -> bool:
+        """
+        這個字是不是逐字母唸的（API、zsh、單一字母），而不是當成單字唸
+
+        短的全大寫字與沒有母音的短字都算；它們的 IPA 是字母名稱串起來的，
+        拿去跟一般單字比音近沒有意義。
+        """
+        return EnglishTokenizer.SPELLED_WORD_PATTERN.fullmatch(word) is not None
+
     def tokenize(self, text: str) -> List[str]:
         r"""
         將英文文本分割為單字列表

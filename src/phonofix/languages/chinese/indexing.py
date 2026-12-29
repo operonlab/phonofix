@@ -61,6 +61,7 @@ def create_index_item(
         "weight": weight,
         "pinyin_str": pinyin_str,
         "pinyin_syllables": pinyin_syllables,
+        "tones": backend.get_tones(term),
         "initials": initials_list,
         "len": len(term),
         "is_mixed": bool(utils.contains_english(term)),

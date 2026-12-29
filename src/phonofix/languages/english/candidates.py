@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from . import indexing as indexing_ops
@@ -23,6 +24,12 @@ from .filters import (
 )
 from .scoring import calculate_final_score
 from .types import EnglishCandidate, EnglishCandidateDraft, EnglishIndexItem
+
+# 一般單字要被當成縮寫的誤聽，發音得幾乎一樣：縮寫的 IPA 只是幾個字母名稱，很容易湊巧相近
+MAX_SPELLED_ERROR = 0.15
+
+_LETTER = re.compile(r"[A-Za-z]+")
+_DIGIT = re.compile(r"[0-9]")
 
 
 def generate_exact_candidate_drafts(
@@ -121,6 +128,24 @@ def generate_fuzzy_candidate_drafts(
     drafts: list[EnglishCandidateDraft] = []
     n = len(tokens)
 
+    word_starts: set[int] = set()
+    word_ends: set[int] = set()
+    # 累計到第 i 個 token 為止有幾個「不是逐字母唸」的 token，相減就知道視窗裡有沒有
+    spoken_before = [0]
+    token = 0
+    for start, end in tokenizer.get_word_indices(text):
+        word_starts.add(start)
+        word_ends.add(end)
+        spoken = 0 if tokenizer.is_spelled_word(text[start:end]) else 1
+        while token < n and indices[token][1] <= end:
+            spoken_before.append(spoken_before[-1] + spoken)
+            token += 1
+    # 相鄰 token 之間能不能算同一個詞；joined_until[i] 是從 i 起連續可接的最後一個 token
+    joined_until = list(range(n))
+    for i in range(n - 2, -1, -1):
+        if tokenizer.WINDOW_GAP_PATTERN.fullmatch(text[indices[i][1] : indices[i + 1][0]]):
+            joined_until[i] = joined_until[i + 1]
+
     window_lengths = sorted([length for length in fuzzy_buckets.keys() if length <= n])
     if not window_lengths:
         return []
@@ -136,7 +161,11 @@ def generate_fuzzy_candidate_drafts(
             # 受保護區段直接跳過：越早越好，避免進入後續 similarity 計算
             if is_span_protected(start=start_char, end=end_char, protected_indices=protected_indices):
                 continue
-
+            if joined_until[i] < i + length - 1:
+                continue
+            # 縮寫會被拆成逐字母，視窗不能從縮寫中間開始或結束（API 不能只吃 AP）
+            if start_char not in word_starts or end_char not in word_ends:
+                continue
             window_phonetic = "".join(token_ipas[i : i + length])
             if not window_phonetic:
                 continue
@@ -150,6 +179,15 @@ def generate_fuzzy_candidate_drafts(
                 # 視窗首音素未知時，保守：檢查所有群組
                 items = [it for bucket in groups.values() for it in bucket]
 
+            if not items:
+                continue
+            original_text = text[start_char:end_char]
+            letters = "".join(_LETTER.findall(original_text)).lower()
+            if not letters:
+                continue
+            has_digit = _DIGIT.search(original_text) is not None
+            window_spelled = spoken_before[i + length] == spoken_before[i]
+
             for item in items:
                 # 長度差上限 pruning：避免拿非常不可能的 item 進 similarity
                 if abs(len(window_phonetic) - int(item.get("phonetic_len", 0) or 0)) > float(
@@ -157,16 +195,27 @@ def generate_fuzzy_candidate_drafts(
                 ):
                     continue
 
-                error_ratio, is_match = phonetic.calculate_similarity_score(window_phonetic, item["phonetic"])
-                if not is_match:
+                # 詞裡沒有數字就不能吃掉原文的數字（codex-1 不是 Codex 的誤聽）
+                if has_digit and not item["has_digit"]:
                     continue
+
+                if window_spelled:
+                    # 使用者講的就是這幾個字母：只收「同樣的字母、寫法不同」（M C P、mcp → MCP）
+                    if letters != item["letters"]:
+                        continue
+                    error_ratio = 0.0
+                else:
+                    error_ratio, is_match = phonetic.calculate_similarity_score(
+                        window_phonetic, item["phonetic"]
+                    )
+                    if not is_match or (item["is_spelled"] and error_ratio > MAX_SPELLED_ERROR):
+                        continue
 
                 if should_exclude_by_context(exclude_when=item["exclude_when"], context=context):
                     continue
                 if not has_required_keyword(keywords=item["keywords"], context=context):
                     continue
 
-                original_text = text[start_char:end_char]
                 if original_text in protected_terms:
                     continue
                 if original_text == item["canonical"]:

@@ -71,12 +71,21 @@ def _cached_get_pinyin_string(text: str) -> str:
 
 
 @lru_cache(maxsize=50000)
-def _cached_get_pinyin_syllables(text: str) -> Tuple[str, ...]:
+def _cached_get_toned_syllables(text: str) -> Tuple[Tuple[str, ...], Tuple[int, ...]]:
     """
-    快取版拼音音節列表（無聲調，小寫）
+    一次查詢取得（無聲調音節, 聲調），兩者逐項對齊；聲調 1-4，輕聲與非漢字為 5
     """
     pypinyin = _get_pypinyin()
-    return tuple(pypinyin.lazy_pinyin(text, style=pypinyin.NORMAL))
+    toned = pypinyin.lazy_pinyin(text, style=pypinyin.TONE3, neutral_tone_with_five=True)
+    if text.isalpha():
+        return tuple([s.rstrip("12345") for s in toned]), tuple(
+            [int(s[-1]) if s[-1] in "12345" else 5 for s in toned]
+        )
+    # 原文自己帶數字時，結尾的數字不一定是聲調
+    plain = pypinyin.lazy_pinyin(text, style=pypinyin.NORMAL)
+    return tuple(plain), tuple(
+        [int(t[-1]) if t != p and t[-1] in "12345" else 5 for t, p in zip(toned, plain)]
+    )
 
 
 @lru_cache(maxsize=50000)
@@ -188,7 +197,13 @@ class ChinesePhoneticBackend(PhoneticBackend):
         """
         取得文字的拼音音節列表（無聲調）
         """
-        return _cached_get_pinyin_syllables(text)
+        return _cached_get_toned_syllables(text)[0]
+
+    def get_tones(self, text: str) -> Tuple[int, ...]:
+        """
+        取得文字的聲調列表（1-4，輕聲為 5），與 `get_pinyin_syllables` 逐項對齊
+        """
+        return _cached_get_toned_syllables(text)[1]
 
     def get_finals(self, text: str) -> Tuple[str, ...]:
         """
@@ -210,7 +225,7 @@ class ChinesePhoneticBackend(PhoneticBackend):
             BackendStats: 統一格式的快取統計（含初始化/可觀測資訊）
         """
         pinyin_info = _cached_get_pinyin_string.cache_info()
-        syllables_info = _cached_get_pinyin_syllables.cache_info()
+        syllables_info = _cached_get_toned_syllables.cache_info()
         initials_info = _cached_get_initials.cache_info()
         finals_info = _cached_get_finals.cache_info()
 
@@ -250,7 +265,7 @@ class ChinesePhoneticBackend(PhoneticBackend):
     def clear_cache(self) -> None:
         """清除所有拼音快取"""
         _cached_get_pinyin_string.cache_clear()
-        _cached_get_pinyin_syllables.cache_clear()
+        _cached_get_toned_syllables.cache_clear()
         _cached_get_initials.cache_clear()
         _cached_get_finals.cache_clear()
 
