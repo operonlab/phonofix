@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 use clap::{Parser, ValueEnum};
-use phonofix::{Change, Correction, Corrector, Dictionary, Lang, Result};
+use phonofix::{Corrector, Dictionary, Lang, Result};
 use std::{
     fs,
     io::{self, Read, Write},
@@ -18,6 +18,8 @@ enum Language {
 #[derive(Parser)]
 #[command(name = "phonofix", version)]
 enum Cli {
+    /// Print the embedded data notices and license texts.
+    Licenses,
     /// Correct text from a positional argument or standard input.
     Correct {
         /// Select the dictionary language or detect it per term.
@@ -60,70 +62,17 @@ struct Input {
 }
 fn read_dict(path: &Path) -> Result<Dictionary> {
     let data = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let value = match path.extension().and_then(|s| s.to_str()) {
+    let value = match path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("json") => serde_json::from_str(&data).map_err(|e| e.to_string())?,
         Some("yaml" | "yml") => serde_norway::from_str(&data).map_err(|e| e.to_string())?,
         _ => return Err("expected .json, .yaml or .yml".into()),
     };
     Dictionary::parse(value)
-}
-
-// Merge overlapping edits in the intermediate text. A second pass may even
-// replace a strict substring of an English replacement.
-fn compose(original: &str, first: Correction, second: Correction) -> Correction {
-    let mut spans = vec![];
-    let (mut src, mut mid) = (0, 0);
-    for change in first.changes {
-        let start = mid + change.start - src;
-        mid = start + change.replacement.len();
-        src = change.end;
-        spans.push((start, mid, false, change));
-    }
-    for change in second.changes {
-        spans.push((change.start, change.end, true, change))
-    }
-    spans.sort_by_key(|s| s.0);
-    let mut changes = vec![];
-    let mut pos = 0;
-    let (mut old, mut new, mut prev) = (0, 0, 0);
-    while pos < spans.len() {
-        let start = spans[pos].0;
-        let mut end = spans[pos].1;
-        let mut info = &spans[pos].3;
-        let mut old_delta = 0;
-        let mut new_delta = 0;
-        while pos < spans.len() && spans[pos].0 < end {
-            let (_, right, later, c) = &spans[pos];
-            end = end.max(*right);
-            let delta = c.replacement.len() as isize - c.original.len() as isize;
-            if *later {
-                new_delta += delta;
-                info = c
-            } else {
-                old_delta -= delta
-            }
-            pos += 1;
-        }
-        let left = old + (start - prev);
-        let at = new + (start - prev);
-        old = (left + end - start).saturating_add_signed(old_delta);
-        new = (at + end - start).saturating_add_signed(new_delta);
-        prev = end;
-        if original[left..old] != second.text[at..new] {
-            changes.push(Change {
-                start: left,
-                end: old,
-                original: original[left..old].into(),
-                replacement: second.text[at..new].into(),
-                alias: info.alias.clone(),
-                score: info.score,
-            });
-        }
-    }
-    Correction {
-        text: second.text,
-        changes,
-    }
 }
 
 fn run() -> Result<()> {
@@ -136,6 +85,22 @@ fn run() -> Result<()> {
         },
         mode,
     ) = match Cli::parse() {
+        Cli::Licenses => {
+            let mut stdout = io::stdout().lock();
+            for (name, body) in [
+                ("", include_str!("../THIRD_PARTY_NOTICES.md")),
+                ("Phonofix", include_str!("../LICENSE")),
+                ("cmudict", include_str!("../data/cmudict.LICENSE")),
+                ("g2p_en", include_str!("../data/g2p_en.LICENSE")),
+                ("ipadic", include_str!("../data/ipadic.LICENSE")),
+                ("jieba", include_str!("../data/jieba.LICENSE")),
+                ("opencc", include_str!("../data/opencc.LICENSE")),
+                ("pypinyin", include_str!("../data/pypinyin.LICENSE")),
+            ] {
+                writeln!(stdout, "{name}\n{body}").map_err(|e| e.to_string())?;
+            }
+            return stdout.flush().map_err(|e| e.to_string());
+        }
         Cli::Correct {
             lang,
             protect,
@@ -190,21 +155,14 @@ fn run() -> Result<()> {
         c.options = options;
         Ok(c)
     };
-    let apply =
-        |lang, dict, text: &str| engine(lang, dict)?.correct_in_context(text, &input, exact);
-    let joint = options.cross_script || dict.0.iter().any(|(_, c)| !c.convert.is_empty());
     let result = match lang {
-        Language::En => apply(Lang::En, dict, &input)?,
-        Language::Zh => apply(Lang::Zh, dict, &input)?,
+        Language::En => engine(Lang::En, dict)?.correct_with_changes(&input, exact)?,
+        Language::Zh => engine(Lang::Zh, dict)?.correct_with_changes(&input, exact)?,
         Language::Auto => {
-            let (en, zh) = dict.split_languages();
-            if joint {
-                engine(Lang::En, en)?.correct_joint(&engine(Lang::Zh, zh)?, &input, exact)?
-            } else {
-                let first = apply(Lang::En, en, &input)?;
-                let second = apply(Lang::Zh, zh, &first.text)?;
-                compose(&input, first, second)
-            }
+            let (mut en, mut zh) = Corrector::auto(dict, &protect)?;
+            en.options = options;
+            zh.options = options;
+            en.correct_joint(&zh, &input, exact)?
         }
     };
     print_result(json, &result.text, &result)

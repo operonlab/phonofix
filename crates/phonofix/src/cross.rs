@@ -113,7 +113,7 @@ fn japanese(s: &str) -> Option<Vec<char>> {
             if matches!(m.as_str(), "sh" | "ch" | "j") {
                 suffix = suffix.trim_start_matches('y')
             }
-            if c == 'ウ' {
+            if c == 'ウ' || (matches!(c, 'ク' | 'グ') && "ァィェォ".contains(small)) {
                 m.push('w')
             }
             if c == 'イ' {
@@ -159,7 +159,7 @@ fn best<'a>(
         Script::Han => 0.28,
         Script::Kana => 0.38,
     };
-    let mut first = None;
+    let mut first: Option<(&Item, &Vec<char>)> = None;
     let mut low = f64::INFINITY;
     let mut next = f64::INFINITY;
     for (item, t) in targets {
@@ -168,11 +168,14 @@ fn best<'a>(
             continue;
         }
         let d = en::weighted(sample, t) / n;
+        let same = first.is_some_and(|(i, _)| i.id == item.id);
         if d < low {
-            next = low;
+            if !same {
+                next = low;
+            }
             low = d;
             first = Some((*item, t))
-        } else {
+        } else if !same {
             next = next.min(d)
         }
     }
@@ -195,6 +198,49 @@ fn best<'a>(
         None
     }
 }
+fn match_kana(scan: &mut Scan, targets: &[(&Item, Vec<char>)], start: usize, end: usize) -> bool {
+    static COMMON: std::sync::LazyLock<std::collections::HashSet<&str>> =
+        std::sync::LazyLock::new(|| {
+            include_str!("../data/katakana_words.txt")
+                .split_whitespace()
+                .chain(include_str!("../data/katakana_extra.txt").split_whitespace())
+                .collect()
+        });
+    let raw = &scan.text[scan.b[start]..scan.b[end]];
+    let Some(sample) = japanese(raw) else {
+        return false;
+    };
+    let common = COMMON.contains(raw);
+    let candidate = best(&sample, targets, Script::Kana).or_else(|| {
+        // Japanese inserts /u/ in consonant clusters such as /kl/ and /fl/.
+        if common {
+            return None;
+        }
+        let mut reduced = Vec::with_capacity(sample.len());
+        for (i, &c) in sample.iter().enumerate() {
+            if i > 0
+                && matches!(
+                    sample[i - 1..].get(..3),
+                    Some(['k' | 'g' | 'f' | 'b' | 'p', 'u', 'l'])
+                )
+            {
+                continue;
+            }
+            reduced.push(c);
+        }
+        if reduced.len() == sample.len() {
+            return None;
+        }
+        best(&reduced, targets, Script::Kana)
+    });
+    if let Some((item, d)) = candidate
+        && (d <= 0.10 || !common)
+    {
+        scan.add(item, start, end, d);
+        return true;
+    }
+    false
+}
 pub fn find(scan: &mut Scan) -> Result<()> {
     let engine = scan.engine;
     let mut targets = vec![];
@@ -203,12 +249,25 @@ pub fn find(scan: &mut Scan) -> Result<()> {
             continue;
         };
         if !scan.allowed[item.id]
-            || item.alias != engine.dict.0[item.id].0
+            || (item.alias != engine.dict.0[item.id].0 && !item.explicit)
             || sound.ipa.is_empty()
-            || (sound.spelled || !item.alias.contains(|c: char| c.is_ascii_lowercase()))
+            || sound.spelled
+            || (!item.alias.contains(|c: char| c.is_ascii_lowercase())
+                && item.alias.bytes().filter(u8::is_ascii_uppercase).count() <= 5)
         {
             continue;
         }
+        // Preserve a spoken AI suffix when uppercase removes the camel-case boundary.
+        let split;
+        let sound = if let Some(base) = item.alias.strip_suffix("AI")
+            && base.len() >= 4
+            && base.bytes().all(|c| c.is_ascii_uppercase())
+        {
+            split = en::Sound::new(&format!("{} AI", base.to_ascii_lowercase()))?;
+            &split
+        } else {
+            sound
+        };
         let ipa = sound
             .ipa
             .iter()
@@ -228,10 +287,14 @@ pub fn find(scan: &mut Scan) -> Result<()> {
             while i < chars.len() && kana(chars[i]) {
                 i += 1
             }
-            if let Some(sample) = japanese(&scan.text[scan.b[start]..scan.b[i]])
-                && let Some((item, d)) = best(&sample, &targets, Script::Kana)
-            {
-                scan.add(item, start, i, d)
+            if !match_kana(scan, &targets, start, i) && chars[start..i].contains(&'・') {
+                let mut left = start;
+                for part in chars[start..i].split(|&c| c == '・') {
+                    if !part.is_empty() {
+                        match_kana(scan, &targets, left, left + part.len());
+                    }
+                    left += part.len() + 1;
+                }
             }
             continue;
         }
@@ -266,6 +329,7 @@ mod tests {
     #[test]
     fn sounds() {
         for (kana, ipa) in [
+            ("クォグォクァ", "kwogwokwa"),
             ("キャット", "kjato"),
             ("ファ・ティ・ヴェ", "fative"),
             ("シャツ", "ʃasu"),

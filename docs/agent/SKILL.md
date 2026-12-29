@@ -64,7 +64,11 @@ dictionary, so the first job is always: which names and terms matter here?
 | Only when some word is present / never when it is | `keywords` / `exclude_when` |
 
 Regional wording belongs in `convert`. As an alias it also drags in words that
-merely sound alike (支持→支援 would turn 資源 into 支援).
+merely sound alike (支持→支援 would turn 資源 into 支援). A word inside a longer
+word is left alone (支持率, 小程序): add the longer word as its own entry.
+
+`keywords` and `exclude_when` look at the whole input, not the sentence. Pass
+the text in paragraphs when one part should not affect another.
 
 ## Options
 
@@ -84,12 +88,15 @@ wrong input method can be matched to names:
 ```sh
 phonofix pinyin --term 台北車站 "wo3 zai4 tai1 bei3 che1 zhan4"
 # wo3 zai4 台北車站
+echo "我找 h94t/6c04 開會" | bopomofo-fix --json --pinyin
+# take "pinyin" from each match and pass it to phonofix pinyin
 ```
 
 ## Limits
 
 - Matching by sound will sometimes hit a real word that sounds the same (Port
   and fort). Always review `changes`; do not overwrite a source file blindly.
+- `--protect` is case-sensitive.
 - Two-character Chinese terms and very short English ones are the riskiest.
 - Japanese and Korean terms are not supported by this CLI yet.
 - Exit code is non-zero with a message on stderr when the dictionary cannot be

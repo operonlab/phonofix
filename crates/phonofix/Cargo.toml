@@ -2,7 +2,8 @@
 name = "phonofix"
 version = "0.1.0"
 edition = "2024"
-license = "MIT"
+license = "MIT AND BSD-2-Clause AND Apache-2.0 AND NAIST-2003"
+include = ["src/**", "LICENSE", "THIRD_PARTY_NOTICES.md", "build.rs", "data/**", "examples/**"]
 
 [dependencies]
 serde.workspace = true

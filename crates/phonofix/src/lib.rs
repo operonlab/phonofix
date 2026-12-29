@@ -75,6 +75,7 @@ impl Dictionary {
                 return Err("empty term name".into());
             }
             let cfg: Config = match value {
+                Value::Null => Ok(Config::default()),
                 Value::Array(_) => serde_json::from_value(value).map(|aliases| Config {
                     aliases,
                     ..Config::default()
@@ -106,6 +107,7 @@ pub struct Correction {
 }
 
 struct Item {
+    explicit: bool,
     id: usize,
     alias: String,
     len: usize,
@@ -122,11 +124,13 @@ pub struct Options {
 }
 pub struct Corrector {
     pub options: Options,
-    explicit: Vec<usize>,
+    // In auto mode, entries after this boundary carry only routed aliases.
+    native_terms: Option<usize>,
     lang: Lang,
     dict: Dictionary,
     items: Vec<Item>,
     protected: Vec<String>,
+    fold_map: Option<&'static words::Map>,
 }
 impl Corrector {
     /// Accepts a JSON list of terms or a mapping to aliases or configurations.
@@ -141,7 +145,13 @@ impl Corrector {
         Self::from_dict(lang, Dictionary::parse(terms)?, &[])
     }
     pub fn from_dict(lang: Lang, mut dict: Dictionary, protect: &[String]) -> Result<Self> {
-        let mut explicit = vec![];
+        let fold_map = dict
+            .0
+            .iter()
+            .any(|(_, cfg)| cfg.convert.iter().any(|s| !s.is_empty()))
+            .then(words::table)
+            .transpose()?;
+
         let mut items = vec![];
         let mut protected = protect.to_vec();
         for (id, (term, cfg)) in dict.0.iter_mut().enumerate() {
@@ -149,15 +159,20 @@ impl Corrector {
                 return Err(format!("invalid term {term:?}"));
             }
             cfg.max_variants = cfg.max_variants.filter(|&n| n > 0);
+            cfg.convert.retain(|s| !s.is_empty());
             let mut seen = std::collections::HashSet::new();
             cfg.aliases
                 .retain(|s| !s.is_empty() && s != term && seen.insert(s.clone()));
             for s in cfg.keywords.iter_mut().chain(&mut cfg.exclude_when) {
-                *s = s.to_lowercase()
+                *s = s.to_lowercase();
+                if !cfg.convert.is_empty()
+                    && let Some(map) = fold_map
+                {
+                    *s = words::fold(s, map);
+                }
             }
             protected.push(term.clone());
-            explicit.push(cfg.aliases.len());
-            cfg.convert.retain(|s| !s.is_empty());
+            let explicit = cfg.aliases.len();
             // A conversion-only entry must not introduce new homophone matches.
             if !cfg.convert.is_empty() && cfg.aliases.is_empty() {
                 continue;
@@ -169,15 +184,17 @@ impl Corrector {
             if let Some(n) = cfg.max_variants {
                 cfg.aliases.truncate(n)
             }
-            for alias in std::iter::once(&*term)
+            for (index, alias) in std::iter::once(&*term)
                 .chain(&cfg.aliases)
                 .filter(|s| !s.is_empty())
+                .enumerate()
             {
                 let sound = match lang {
                     Lang::Zh => Sound::Zh(zh::Sound::new(alias)?),
                     Lang::En => Sound::En(en::Sound::new(alias)?),
                 };
                 items.push(Item {
+                    explicit: index > 0 && index <= explicit,
                     id,
                     alias: alias.clone(),
                     len: alias.chars().count(),
@@ -193,12 +210,50 @@ impl Corrector {
         });
         Ok(Self {
             options: Options::default(),
-            explicit,
+            native_terms: None,
             lang,
             dict,
             items,
             protected,
+            fold_map,
         })
+    }
+    /// Build both auto engines. Move explicit Han aliases after expansion so
+    /// the variant cap applies once and the English headword stays English.
+    pub fn auto(dict: Dictionary, protect: &[String]) -> Result<(Self, Self)> {
+        let (en, zh) = dict.split_languages();
+        let mut en = Self::from_dict(Lang::En, en, protect)?;
+        let mut zh = Self::from_dict(Lang::Zh, zh, protect)?;
+        zh.native_terms = Some(zh.dict.0.len());
+        if en.fold_map.is_some() {
+            en.protected
+                .extend(zh.dict.0.iter().map(|(term, _)| term.clone()));
+        }
+        let mut ids = HashMap::new();
+        let mut keep = Vec::new();
+        for mut item in std::mem::take(&mut en.items) {
+            if !item.explicit || !item.alias.contains(pinyin::han) {
+                keep.push(item);
+                continue;
+            }
+            item.id = *ids.entry(item.id).or_insert_with(|| {
+                let id = zh.dict.0.len();
+                let entry = en.dict.0[item.id].clone();
+                if !entry.1.convert.is_empty() {
+                    zh.fold_map = en.fold_map;
+                }
+                zh.dict.0.push(entry);
+                id
+            });
+            item.sound = Sound::Zh(zh::Sound::new(&item.alias)?);
+            zh.items.push(item);
+        }
+        en.items = keep;
+        zh.items.sort_by_key(|i| Reverse(i.len));
+        Ok((en, zh))
+    }
+    fn native(&self) -> &[(String, Config)] {
+        &self.dict.0[..self.native_terms.unwrap_or(self.dict.0.len())]
     }
     pub fn correct(&self, text: &str) -> Result<String> {
         Ok(self.correct_with_changes(text, false)?.text)
@@ -232,8 +287,7 @@ impl Corrector {
                     && self.options.cross_script
                     && text.contains(pinyin::han))))
             || self
-                .dict
-                .0
+                .native()
                 .iter()
                 .any(|(_, c)| c.convert.iter().any(|s| s.contains(pinyin::han)))
         {
@@ -261,16 +315,19 @@ impl Corrector {
         for (end, Reverse(len), item) in hits {
             if match self.lang {
                 Lang::Zh => {
-                    zh::valid(&item.alias)
+                    let routed = self.native_terms.is_some()
+                        && (!item.alias.contains(pinyin::han)
+                            || !self.dict.0[item.id].0.contains(pinyin::han));
+                    let competes = || {
+                        scan.conversions
+                            .iter()
+                            .any(|c| c.start < end && end - len < c.end)
+                    };
+                    (zh::valid(&item.alias) || (item.explicit && (routed || competes())))
                         && (exact
+                            || item.explicit
                             || !self.options.word_guard
-                            || !scan.tokens[end - len].guarded(end - len, end)
-                            || self.dict.0[item.id]
-                                .1
-                                .aliases
-                                .iter()
-                                .take(self.explicit[item.id])
-                                .any(|a| a == &item.alias))
+                            || !scan.tokens[end - len].guarded(end - len, end))
                 }
                 Lang::En => edges.contains(&(end - len)) && edges.contains(&end),
             } {
@@ -300,6 +357,7 @@ struct Scan<'a> {
     tokens: Vec<words::Token>,
     conversions: Vec<Change>,
     busy: Vec<bool>,
+    folded_busy: Vec<bool>,
     allowed: Vec<bool>,
     best: HashMap<(usize, usize, usize), usize>,
     changes: Vec<Change>,
@@ -307,11 +365,18 @@ struct Scan<'a> {
 impl<'a> Scan<'a> {
     fn new(engine: &'a Corrector, text: &'a str, context: &'a str) -> Self {
         let lower = context.to_lowercase();
+        let folded = engine.fold_map.map(|m| words::fold(&lower, m));
         let allowed = engine
             .dict
             .0
             .iter()
-            .map(|(_, c)| c.allowed(&lower))
+            .map(|(_, c)| {
+                c.allowed(if c.convert.is_empty() {
+                    &lower
+                } else {
+                    folded.as_deref().unwrap_or(&lower)
+                })
+            })
             .collect();
         let b = boundaries(text);
         let mut busy = vec![false; b.len() - 1];
@@ -332,6 +397,7 @@ impl<'a> Scan<'a> {
             tokens: vec![],
             conversions: vec![],
             busy,
+            folded_busy: vec![],
             allowed,
             best: HashMap::new(),
             changes: vec![],
@@ -347,7 +413,12 @@ impl<'a> Scan<'a> {
         let right = (end + w).min(self.ctx.len() - 1);
         let window = &self.context[self.ctx[left]..self.ctx[right]];
         let lower;
-        let window = if en {
+        let window = if !c.convert.is_empty()
+            && let Some(map) = self.engine.fold_map
+        {
+            lower = words::fold(&window.to_lowercase(), map);
+            &lower
+        } else if en {
             lower = window.to_lowercase();
             &lower
         } else {
@@ -371,6 +442,14 @@ impl<'a> Scan<'a> {
             return;
         }
         let (term, cfg) = &self.engine.dict.0[item.id];
+        if !cfg.convert.is_empty()
+            && self
+                .folded_busy
+                .get(start..end)
+                .is_some_and(|span| span.contains(&true))
+        {
+            return;
+        }
         let score = error - cfg.weight - self.bonus(cfg, start, end);
         let index = *self
             .best
@@ -401,9 +480,31 @@ impl<'a> Scan<'a> {
         };
         self.changes.sort_by(rank);
         if !self.conversions.is_empty() {
-            self.conversions.sort_by(rank);
-            self.conversions.append(&mut self.changes);
-            self.changes = self.conversions;
+            self.conversions.sort_by(|a, b| {
+                (b.end - b.start)
+                    .cmp(&(a.end - a.start))
+                    .then_with(|| rank(a, b))
+            });
+            // Promote only literals that outrank an overlapping conversion.
+            // Keep score ordering elsewhere, including unrelated fuzzy matches.
+            let mut ordered = Vec::new();
+            for conversion in self.conversions {
+                self.changes.retain(|c| {
+                    if c.original == c.alias
+                        && c.start < conversion.end
+                        && conversion.start < c.end
+                        && c.end - c.start > conversion.end - conversion.start
+                    {
+                        ordered.push(c.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                ordered.push(conversion);
+            }
+            ordered.append(&mut self.changes);
+            self.changes = ordered;
         }
         self.changes.retain_mut(|c| {
             let span = &mut self.busy[c.start..c.end];

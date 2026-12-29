@@ -131,6 +131,9 @@ pub(crate) fn camel(s: &str, surface: bool) -> Vec<&str> {
 fn word(d: &Dict, s: &str, out: &mut String) -> Result<()> {
     let lower = s.to_ascii_lowercase();
     let l = lower.as_str();
+    if l.len() > 40 && !d.contains_key(l) {
+        return Ok(());
+    }
     if l.len() == 1
         || matches!(
             l,

@@ -23,12 +23,12 @@ fn original_context_and_offsets() {
         .unwrap();
     assert!(out.status.success(), "{:?}", out);
     let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(result["text"], "🙂新詞，台北車站");
+    assert_eq!(result["text"], "🙂Sonnet，台北車站");
     let changes = &result["changes"];
     assert_eq!(changes[0]["start"], 4);
     assert_eq!(changes[0]["end"], 9);
     assert_eq!(changes[0]["original"], "Sonic");
-    assert_eq!(changes[0]["replacement"], "新詞");
+    assert_eq!(changes[0]["replacement"], "Sonnet");
     assert_eq!(changes[1]["start"], 12);
     assert_eq!(changes[1]["end"], 18);
 }
@@ -83,7 +83,7 @@ fn pinyin_stdin() {
     let result: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(
         result,
-        serde_json::json!({"text":"wo3 zai4 台北車站\n","changes":[{"start":2,"end":6,"original":"tai1 bei3 che1 zhan4","replacement":"台北車站","score":0.0625}]})
+        serde_json::json!({"text":"wo3 zai4 台北車站\n","changes":[{"start":9,"end":29,"alias":"台北車站","original":"tai1 bei3 che1 zhan4","replacement":"台北車站","score":0.0625}]})
     );
 }
 #[cfg(feature = "wordlist")]
@@ -110,4 +110,124 @@ fn combined() {
         String::from_utf8(out.stdout).unwrap(),
         "🙂Haiku、Haiku、同時處理、失焦、Haiku"
     );
+}
+fn check(args: &[&str], want: &str) {
+    let out = cli().args(args).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), want);
+}
+#[test]
+fn auto_context() {
+    check(
+        &["--terms", "tests/auto.json", "aaaaaaaaaaaaaaaaaaaa搭北車"],
+        "A搭台北車站",
+    );
+}
+#[test]
+fn auto_aliases() {
+    check(
+        &[
+            "--terms",
+            "tests/auto.json",
+            "--exact",
+            "我用恩金克斯和克勞德跟engine x",
+        ],
+        "我用Nginx和Claude跟Nginx",
+    );
+    check(&["--terms", "tests/auto.json", "克勞得"], "Claude");
+}
+#[test]
+fn protect_term() {
+    check(
+        &["--terms", "tests/ai.json", "--term", "AI", "AI時代"],
+        "AI時代",
+    );
+    check(&["--terms", "tests/ai.json", "AI時代"], "人工智慧時代");
+}
+#[test]
+fn nullable() {
+    for file in ["tests/UPPER.JSON", "tests/null.yaml"] {
+        check(&["--terms", file, "台北車站"], "台北車站");
+    }
+}
+#[test]
+fn licenses() {
+    let out = Command::new(env!("CARGO_BIN_EXE_phonofix"))
+        .arg("licenses")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let s = String::from_utf8(out.stdout).unwrap();
+    for name in [
+        "cmudict",
+        "checkpoint20.npz",
+        "pypinyin",
+        "jieba",
+        "TSCharacters",
+        "mecab-ipadic",
+        "NO WARRANTY",
+        "Carnegie Mellon",
+        "Apache License",
+    ] {
+        assert!(s.contains(name), "{name}");
+    }
+}
+
+#[test]
+fn packaged_notices_match_sources() {
+    let notices = include_str!("../../../THIRD_PARTY_NOTICES.md");
+    let out = Command::new(env!("CARGO_BIN_EXE_phonofix"))
+        .arg("licenses")
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let printed = String::from_utf8(out.stdout).unwrap().replace("\r\n", "\n");
+    assert!(printed.contains(&notices.replace("\r\n", "\n")));
+    assert!(printed.contains(&include_str!("../../../LICENSE").replace("\r\n", "\n")));
+    for name in ["cmudict", "g2p_en", "ipadic", "jieba", "opencc", "pypinyin"] {
+        let raw = std::fs::read(format!("../phonofix/data/{name}.LICENSE")).unwrap();
+        // The IPADIC file ends with two non-text bytes after its final paragraph.
+        let body = raw.split(|&b| b == 0xf7).next().unwrap();
+        let body = std::str::from_utf8(body).unwrap().replace("\r\n", "\n");
+        assert!(printed.contains(body.trim()), "{name}");
+    }
+    for dir in [".", "../phonofix"] {
+        assert_eq!(
+            std::fs::read_to_string(format!("{dir}/THIRD_PARTY_NOTICES.md")).unwrap(),
+            notices
+        );
+        let manifest = std::fs::read_to_string(format!("{dir}/Cargo.toml")).unwrap();
+        assert!(manifest.contains("MIT AND BSD-2-Clause AND Apache-2.0 AND NAIST-2003"));
+    }
+}
+#[test]
+fn workflow() {
+    let yaml = std::fs::read_to_string("../../.github/workflows/rust.yml").unwrap();
+    let wf: serde_json::Value = serde_norway::from_str(&yaml).unwrap();
+    let job = &wf["jobs"]["check"];
+    for os in ["macos-latest", "windows-latest", "ubuntu-latest"] {
+        assert!(
+            job["strategy"]["matrix"]["os"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v == os)
+        );
+    }
+    for event in ["push", "pull_request"] {
+        assert!(wf["on"].as_array().unwrap().iter().any(|v| v == event));
+    }
+    let steps = job["steps"].as_array().unwrap();
+    for action in steps.iter().filter_map(|s| s["uses"].as_str()) {
+        let (_, rev) = action.split_once('@').unwrap();
+        assert_eq!(rev.len(), 40);
+        assert!(rev.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+    for check in ["fmt", "clippy", "test", "--example golden"] {
+        assert!(
+            steps
+                .iter()
+                .any(|s| s["run"].as_str().is_some_and(|cmd| cmd.contains(check)))
+        );
+    }
 }

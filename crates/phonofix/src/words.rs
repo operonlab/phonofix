@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::OnceLock;
 
-type Map = HashMap<char, char>;
-fn table() -> Result<&'static Map> {
+pub(super) type Map = HashMap<char, char>;
+pub(super) fn table() -> Result<&'static Map> {
     static DATA: OnceLock<Result<Map>> = OnceLock::new();
     DATA.get_or_init(|| {
         let mut map = Map::new();
@@ -29,7 +29,7 @@ fn table() -> Result<&'static Map> {
     .as_ref()
     .map_err(Clone::clone)
 }
-fn fold(s: &str, map: &Map) -> String {
+pub(super) fn fold(s: &str, map: &Map) -> String {
     s.chars()
         .map(|c| map.get(&c).copied().unwrap_or(c))
         .collect()
@@ -157,26 +157,57 @@ pub fn segment(text: &str) -> Result<Vec<Token>> {
 
 pub fn convert(scan: &mut Scan) -> Result<()> {
     let engine = scan.engine;
-    if !engine.dict.0.iter().any(|(_, c)| !c.convert.is_empty()) {
+    let Some(map) = engine.fold_map else {
         return Ok(());
-    }
-    let map = table()?;
+    };
     let folded = fold(scan.text, map).to_ascii_lowercase();
     let b = boundaries(&folded);
     let chars: Vec<_> = folded.chars().collect();
     let mut protected = scan.busy.clone();
-    for (term, _) in &engine.dict.0 {
-        if !term.contains(pinyin::han) {
-            continue;
-        }
-        let key = fold(term, map);
-        for (i, &offset) in b.iter().enumerate() {
-            if folded[offset..].starts_with(&key) {
-                protected[i..i + term.chars().count()].fill(true)
+    // This Jieba snapshot predates the compound 小程序.
+    let mut tokens = std::borrow::Cow::Borrowed(scan.tokens.as_slice());
+    if !tokens.is_empty() {
+        for (offset, _) in folded.match_indices("小程序") {
+            let start = b.partition_point(|&x| x < offset);
+            let end = start + 3;
+            if tokens[start].start == start && tokens[end - 1].end == end {
+                tokens.to_mut()[start..end].fill(Token {
+                    start,
+                    end,
+                    freq: 1,
+                });
             }
         }
     }
-    for (id, (term, cfg)) in engine.dict.0.iter().enumerate() {
+    // When a mixed-script headword encloses a conversion, keep its spelling
+    // intact even if the phonetic pass also recognizes the entire headword.
+    let sources: Vec<_> = engine
+        .native()
+        .iter()
+        .flat_map(|(_, c)| &c.convert)
+        .filter(|s| s.contains(pinyin::han))
+        .map(|s| fold(s, map).to_ascii_lowercase())
+        .collect();
+    for term in &engine.protected {
+        if !term.contains(pinyin::han) {
+            continue;
+        }
+        let key = fold(term, map).to_ascii_lowercase();
+        let len = term.chars().count();
+        let mixed = term.bytes().any(|b| b.is_ascii_alphabetic())
+            && sources.iter().any(|s| key.contains(s))
+            && engine.native().iter().any(|(s, _)| s == term);
+        for (i, &offset) in b.iter().enumerate() {
+            if folded[offset..].starts_with(&key) {
+                protected[i..i + len].fill(true);
+                if mixed {
+                    scan.busy[i..i + len].fill(true);
+                }
+            }
+        }
+    }
+    scan.folded_busy = protected;
+    for (id, (term, cfg)) in engine.native().iter().enumerate() {
         if !scan.allowed[id] {
             continue;
         }
@@ -188,7 +219,7 @@ pub fn convert(scan: &mut Scan) -> Result<()> {
                     continue;
                 }
                 let j = i + len;
-                if protected[i..j].contains(&true)
+                if scan.folded_busy[i..j].contains(&true)
                     || (chars[i].is_ascii_alphanumeric()
                         && i > 0
                         && chars[i - 1].is_ascii_alphanumeric())
@@ -198,11 +229,28 @@ pub fn convert(scan: &mut Scan) -> Result<()> {
                     continue;
                 }
                 if source.contains(pinyin::han) {
-                    let first = scan.tokens[i];
-                    let last = scan.tokens[j - 1];
-                    if !(i == first.start && j == last.end || len >= 2 && first.start == last.start)
-                    {
-                        continue;
+                    let first = tokens[i];
+                    let last = tokens[j - 1];
+                    if i != first.start || j != last.end {
+                        if len < 2 || first.start != last.start {
+                            continue;
+                        }
+                        let (left, right) = if i == first.start {
+                            (j, last.end)
+                        } else if j == last.end {
+                            (first.start, i)
+                        } else {
+                            continue;
+                        };
+                        let suffix = left == j
+                            && right - left == 1
+                            && "员师包端版库组群名档".contains(chars[left]);
+                        if !suffix
+                            && (right - left < 2
+                                || !lexicon()?.freq.contains_key(&folded[b[left]..b[right]]))
+                        {
+                            continue;
+                        }
                     }
                 }
                 scan.conversions.push(Change {

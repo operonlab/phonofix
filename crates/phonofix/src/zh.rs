@@ -294,15 +294,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item]) -> Result<()> {
     Ok(())
 }
 
-#[derive(Serialize, Debug)]
-pub struct PinyinChange {
-    /// Half-open syllable indices.
-    pub start: usize,
-    pub end: usize,
-    pub original: String,
-    pub replacement: String,
-    pub score: f64,
-}
+pub type PinyinChange = Change;
 #[derive(Serialize, Debug)]
 pub struct PinyinCorrection {
     pub text: String,
@@ -315,18 +307,23 @@ impl Corrector {
         }
         let syllables = pinyin::parse(input)?;
         let lower = input.to_lowercase();
-        let mut offsets = vec![];
-        let mut pos = 0;
-        for s in input.split_whitespace() {
-            pos += input[pos..].len() - input[pos..].trim_start().len();
-            offsets.push((pos, pos + s.len()));
-            pos += s.len();
-        }
         let mut changes = vec![];
         for group in self.items.chunk_by(|a, b| a.len == b.len) {
             let n = group[0].len;
             for (start, window) in syllables.windows(n).enumerate() {
-                let Some(parts) = window.iter().cloned().collect::<Option<Vec<_>>>() else {
+                if window.windows(2).any(|pair| {
+                    input[pair[0].end..pair[1].start].chars().any(|c| {
+                        !c.is_whitespace()
+                            || matches!(c, '\n' | '\r' | '\u{85}' | '\u{2028}' | '\u{2029}')
+                    })
+                }) {
+                    continue;
+                }
+                let Some(parts) = window
+                    .iter()
+                    .map(|s| s.value.clone())
+                    .collect::<Option<Vec<_>>>()
+                else {
                     continue;
                 };
                 let (sounds, tones): (Vec<_>, Vec<_>) = parts.into_iter().unzip();
@@ -346,7 +343,8 @@ impl Corrector {
                         changes.push(PinyinChange {
                             start,
                             end: start + n,
-                            original: input[offsets[start].0..offsets[start + n - 1].1].into(),
+                            original: input[window[0].start..window[n - 1].end].into(),
+                            alias: item.alias.clone(),
                             replacement: term.clone(),
                             score: error - cfg.weight,
                         });
@@ -359,7 +357,7 @@ impl Corrector {
                 .cmp(&(a.end - a.start))
                 .then(a.score.total_cmp(&b.score))
         });
-        let mut busy = vec![false; offsets.len()];
+        let mut busy = vec![false; syllables.len()];
         changes.retain(|c| {
             let span = &mut busy[c.start..c.end];
             if span.contains(&true) {
@@ -371,10 +369,12 @@ impl Corrector {
         changes.sort_by_key(|c| c.start);
         let mut text = String::new();
         let mut last = 0;
-        for c in &changes {
-            text.push_str(&input[last..offsets[c.start].0]);
+        for c in &mut changes {
+            c.start = syllables[c.start].start;
+            c.end = syllables[c.end - 1].end;
+            text.push_str(&input[last..c.start]);
             text.push_str(&c.replacement);
-            last = offsets[c.end - 1].1;
+            last = c.end;
         }
         text.push_str(&input[last..]);
         Ok(PinyinCorrection { text, changes })

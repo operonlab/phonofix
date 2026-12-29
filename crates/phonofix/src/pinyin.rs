@@ -101,7 +101,12 @@ pub fn pinyin(text: &str) -> Result<(Vec<String>, Vec<u8>)> {
     Ok(syllables.into_iter().unzip())
 }
 
-pub(super) fn parse(input: &str) -> Result<Vec<Option<(String, u8)>>> {
+pub(super) struct Syllable {
+    pub start: usize,
+    pub end: usize,
+    pub value: Option<(String, u8)>,
+}
+pub(super) fn parse(input: &str) -> Result<Vec<Syllable>> {
     use std::collections::HashSet;
     static VALID: OnceLock<HashSet<String>> = OnceLock::new();
     let dict = data()?;
@@ -112,17 +117,26 @@ pub(super) fn parse(input: &str) -> Result<Vec<Option<(String, u8)>>> {
             .map(|s| decode(s).0)
             .collect()
     });
-    Ok(input
-        .split_whitespace()
-        .map(|s| {
-            let (base, tone) = match s.as_bytes().last()? {
-                b @ b'1'..=b'5' => (&s[..s.len() - 1], b - b'0'),
+    let mut start = None;
+    let mut syllables = Vec::new();
+    for (end, c) in input.char_indices().chain([(input.len(), ' ')]) {
+        if c.is_alphanumeric() {
+            start.get_or_insert(end);
+        } else if let Some(start) = start.take() {
+            let s = &input[start..end];
+            let (base, tone) = match s.as_bytes().last() {
+                Some(b @ b'1'..=b'5') => (&s[..s.len() - 1], b - b'0'),
                 _ => (s, 5),
             };
-            let base = base.to_ascii_lowercase().replace('ü', "v");
-            valid.contains(&base).then_some((base, tone))
-        })
-        .collect())
+            let base = base.to_ascii_lowercase().replace(['ü', 'Ü'], "v");
+            syllables.push(Syllable {
+                start,
+                end,
+                value: valid.contains(&base).then_some((base, tone)),
+            });
+        }
+    }
+    Ok(syllables)
 }
 
 fn data() -> Result<&'static Dict> {

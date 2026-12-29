@@ -180,23 +180,76 @@ fn gap(c: char) -> f64 {
     }
 }
 pub(super) fn weighted(a: &[char], b: &[char]) -> f64 {
-    let mut row = vec![0.0; b.len() + 1];
+    bounded(a, b, f64::INFINITY, &mut Vec::new())
+}
+
+// Cache the common IPA range below U+0400. Other characters use the
+// original cost functions, including in cross-script comparisons.
+struct Costs {
+    index: [usize; 1024],
+    gaps: Vec<f64>,
+    substitutions: Vec<Vec<f64>>,
+}
+static COSTS: std::sync::LazyLock<Costs> = std::sync::LazyLock::new(|| {
+    let alphabet = "abcdefghijklmnopqrstuvwxyzɪɛæɑɔʌəɐʊɚɝɜᵻɡɹɾθðʃʒʧʤŋʍ";
+    let mut index = [usize::MAX; 1024];
+    for (i, c) in alphabet.chars().enumerate() {
+        if let Some(slot) = index.get_mut(c as usize) {
+            *slot = i;
+        }
+    }
+    Costs {
+        index,
+        gaps: alphabet.chars().map(gap).collect(),
+        substitutions: alphabet
+            .chars()
+            .map(|x| alphabet.chars().map(|y| cost(x, y)).collect())
+            .collect(),
+    }
+});
+impl Costs {
+    fn id(&self, c: char) -> usize {
+        self.index.get(c as usize).copied().unwrap_or(usize::MAX)
+    }
+    fn gap(&self, c: char) -> f64 {
+        self.gaps.get(self.id(c)).copied().unwrap_or_else(|| gap(c))
+    }
+    fn delta(&self, x: char, y: char) -> f64 {
+        self.substitutions
+            .get(self.id(x))
+            .and_then(|r| r.get(self.id(y)))
+            .copied()
+            .unwrap_or_else(|| cost(x, y))
+    }
+}
+fn bounded(a: &[char], b: &[char], limit: f64, row: &mut Vec<f64>) -> f64 {
+    row.resize(b.len() + 1, 0.);
+    row[0] = 0.;
+    let costs = &*COSTS;
     for (j, &y) in b.iter().enumerate() {
-        row[j + 1] = row[j] + gap(y)
+        row[j + 1] = row[j] + costs.gap(y)
     }
     for &x in a {
         let mut prev = row[0];
-        row[0] += gap(x);
+        let gx = costs.gap(x);
+        row[0] += gx;
+        let mut least = row[0];
         for (j, &y) in b.iter().enumerate() {
-            let d = (prev + cost(x, y))
-                .min(row[j + 1] + gap(x))
-                .min(row[j] + gap(y));
+            let delta = costs.delta(x, y);
+            let d = (prev + delta)
+                .min(row[j + 1] + gx)
+                .min(row[j] + costs.gap(y));
             prev = row[j + 1];
             row[j + 1] = d;
+            least = least.min(d);
+        }
+        if least > limit {
+            return f64::INFINITY;
         }
     }
     row[b.len()]
 }
+#[derive(Default)]
 pub struct Sound {
     pub count: usize,
     pub(super) ipa: Vec<char>,
@@ -212,36 +265,39 @@ impl Sound {
         let mut spelled = true;
         for w in words(s) {
             let (n, p) = w.phones()?;
+            if p.is_empty() {
+                return Ok(Self::default());
+            }
             ipa.push_str(&p);
             count += n;
             spelled &= w.spelled();
         }
-        Ok(Self::make(s, &ipa, count, spelled))
+        let mut sound = Self::default();
+        sound.fill(s, &ipa, count, spelled);
+        Ok(sound)
     }
-    fn make(s: &str, ipa: &str, count: usize, spelled: bool) -> Self {
-        let group = ipa.chars().next().and_then(bucket);
-        let ipa = ipa
-            .chars()
-            .map(|c| match c {
-                'ɚ' | 'ɝ' => 'ə',
-                'ɡ' => 'g',
-                _ => c,
-            })
-            .collect();
-        Self {
-            count,
-            ipa,
-            group,
-            spelled,
-            digits: s.chars().filter(char::is_ascii_digit).collect(),
-            spelling: s
-                .to_lowercase()
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || "+#".contains(*c))
-                .collect(),
+    fn fill(&mut self, s: &str, ipa: &str, count: usize, spelled: bool) {
+        self.group = ipa.chars().next().and_then(bucket);
+        self.ipa.clear();
+        self.ipa.extend(ipa.chars().map(|c| match c {
+            'ɚ' | 'ɝ' => 'ə',
+            'ɡ' => 'g',
+            _ => c,
+        }));
+        self.count = count;
+        self.spelled = spelled;
+        self.digits.clear();
+        self.spelling.clear();
+        for c in s.chars() {
+            if c.is_ascii_digit() {
+                self.digits.push(c);
+            }
+            if c.is_ascii_alphanumeric() || matches!(c, '+' | '#') {
+                self.spelling.push(c.to_ascii_lowercase());
+            }
         }
     }
-    fn error(&self, t: &Self) -> Option<f64> {
+    fn error(&self, t: &Self, row: &mut Vec<f64>) -> Option<f64> {
         let diff = self.ipa.len().abs_diff(t.ipa.len());
         if diff as f64 > t.ipa.len().max(5) as f64 * 0.6 || self.digits != t.digits {
             return None;
@@ -254,25 +310,36 @@ impl Sound {
             return None;
         }
         let max = min + diff;
-        let tolerance = if t.spelled || max <= 3 || (min > 0 && cost(self.ipa[0], t.ipa[0]) > 0.5) {
-            0.15
-        } else if max <= 5 {
-            0.17
-        } else {
-            0.25
-        };
-        let e = weighted(&self.ipa, &t.ipa) / max as f64;
+        let tolerance =
+            if t.spelled || max <= 3 || (min > 0 && COSTS.delta(self.ipa[0], t.ipa[0]) > 0.5) {
+                0.15
+            } else if max <= 5 {
+                0.17
+            } else {
+                0.25
+            };
+        let limit = tolerance * max as f64 + 1e-10;
+        if diff as f64 * 0.6 > limit {
+            return None;
+        }
+        let e = bounded(&self.ipa, &t.ipa, limit, row) / max as f64;
         (e <= tolerance).then_some(e)
     }
 }
 pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
-    let mut groups: HashMap<usize, Vec<(&Item, &Sound)>> = HashMap::new();
+    #[derive(Default)]
+    struct Bucket<'a> {
+        all: Vec<(&'a Item, &'a Sound)>,
+        onset: HashMap<Option<usize>, Vec<(&'a Item, &'a Sound)>>,
+    }
+    let mut groups: HashMap<usize, Bucket> = HashMap::new();
+    let mut row = Vec::new();
     let mut max = 0;
     for item in items {
         let super::Sound::En(t) = &item.sound else {
             continue;
         };
-        if !scan.allowed[item.id] {
+        if !scan.allowed[item.id] || t.ipa.is_empty() {
             continue;
         }
         let min = if t.spelled {
@@ -282,7 +349,9 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
         };
         max = max.max(t.count + 3);
         for n in min..=t.count + 3 {
-            groups.entry(n).or_default().push((item, t))
+            let bucket = groups.entry(n).or_default();
+            bucket.all.push((item, t));
+            bucket.onset.entry(t.group).or_default().push((item, t));
         }
     }
     if max == 0 {
@@ -296,9 +365,11 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
     }
     // Only complete words can start or end a candidate, even for split acronyms.
     let mut matches = vec![];
+    let mut ipa = String::new();
+    let mut sample = Sound::default();
     for (i, first) in words.iter().enumerate() {
         let mut count = 0;
-        let mut ipa = String::new();
+        ipa.clear();
         let mut spelled = true;
         for (j, w) in words.iter().enumerate().skip(i) {
             if j > i && !words[j - 1].join(w, scan) {
@@ -308,7 +379,7 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
                 return Err("missing token IPA".into());
             };
             count += n;
-            if count > max || scan.busy[first.start..w.end].contains(&true) {
+            if p.is_empty() || count > max || scan.busy[first.start..w.end].contains(&true) {
                 break;
             }
             spelled &= w.spelled();
@@ -320,16 +391,20 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
             let Some(items) = groups.get(&count) else {
                 continue;
             };
-            let sample = Sound::make(raw, &ipa, count, spelled);
+            sample.fill(raw, &ipa, count, spelled);
             for group in [sample.group, None]
                 .into_iter()
                 .take(if sample.group.is_some() { 2 } else { 1 })
             {
-                for &(item, t) in items {
-                    if sample.group.is_some() && t.group != group {
-                        continue;
-                    }
-                    if let Some(e) = sample.error(t) {
+                let candidates = if sample.group.is_none() {
+                    &items.all
+                } else if let Some(v) = items.onset.get(&group) {
+                    v
+                } else {
+                    continue;
+                };
+                for &(item, t) in candidates {
+                    if let Some(e) = sample.error(t, &mut row) {
                         matches.push((count, first.start, w.end, item, e))
                     }
                 }
@@ -342,4 +417,52 @@ pub fn fuzzy(scan: &mut Scan, items: &[Item], words: &[Word]) -> Result<()> {
         scan.add(item, start, end, error)
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bounded_matches_full_matrix() {
+        let mut row = Vec::new();
+        let samples = [
+            "",
+            "ɹʌst",
+            "lɪst",
+            "ɔʊ",
+            "pɑstgɹeɪz",
+            "ɑŋ",
+            "tʃi",
+            "ɡʒ",
+            "ə",
+            "ᵻ",
+            "θs",
+            "aɪ",
+            "h",
+            "hɛloʊ",
+        ];
+        for a in samples {
+            for b in samples {
+                let a: Vec<_> = a.chars().collect();
+                let b: Vec<_> = b.chars().collect();
+                let mut dp = vec![vec![0.; b.len() + 1]; a.len() + 1];
+                for (j, &y) in b.iter().enumerate() {
+                    dp[0][j + 1] = dp[0][j] + gap(y);
+                }
+                for (i, &x) in a.iter().enumerate() {
+                    dp[i + 1][0] = dp[i][0] + gap(x);
+                    for (j, &y) in b.iter().enumerate() {
+                        dp[i + 1][j + 1] = (dp[i][j] + cost(x, y))
+                            .min(dp[i][j + 1] + gap(x))
+                            .min(dp[i + 1][j] + gap(y));
+                    }
+                }
+                let expected = dp[a.len()][b.len()];
+                for limit in [0., 0.6, 1.5, expected, f64::INFINITY] {
+                    let got = bounded(&a, &b, limit, &mut row);
+                    assert!(got == expected || (expected > limit && got > limit));
+                }
+            }
+        }
+    }
 }
